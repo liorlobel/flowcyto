@@ -2617,7 +2617,7 @@ impl FlowCytoApp {
                 for (k, pts) in buckets.iter().enumerate() {
                     if pts.is_empty() { continue; }
                     pu.points(Points::new(PlotPoints::new(pts.clone()))
-                        .radius(1.2).color(density_color(k, N_BUCKETS, dark, cmap)));
+                        .radius(1.2_f32).color(density_color(k, N_BUCKETS, dark, cmap)));
                 }
                 for (gid, name, shape, gxt, gyt) in &gate_draws {
                     let (outline, fill) = gate_color(*gid);
@@ -2627,7 +2627,7 @@ impl FlowCytoApp {
                     ]).collect();
                     if pts.len() >= 2 {
                         pu.polygon(PlotPolygon::new(PlotPoints::new(pts))
-                            .stroke(Stroke::new(1.4, outline)).fill_color(fill));
+                            .stroke(Stroke::new(1.4_f32, outline)).fill_color(fill));
                         let a = shape.label_anchor();
                         let ax = xt.forward(gxt.inverse(a[0])).clamp(gate_clamp.0, gate_clamp.1);
                         let ay = yt.forward(gyt.inverse(a[1])).clamp(gate_clamp.2, gate_clamp.3);
@@ -2651,7 +2651,7 @@ impl FlowCytoApp {
                             if is_active {
                                 if let (Some(s), Some(c)) = (cur_ds, cur_dc) {
                                     pu.line(Line::new(PlotPoints::new(rubber_band(mode, s, c)))
-                                        .color(Color32::from_rgb(240, 190, 40)).width(1.5));
+                                        .color(Color32::from_rgb(240, 190, 40)).width(1.5_f32));
                                 }
                             }
                             if r_started && can_start { next_active = Some(idx); next_ds = ptr.map(|p| [p.x, p.y]); next_dc = next_ds; }
@@ -2675,13 +2675,13 @@ impl FlowCytoApp {
                             if is_active && !cur_poly.is_empty() {
                                 let mut line = cur_poly.clone();
                                 if let Some(p) = ptr { line.push([p.x, p.y]); }
-                                pu.line(Line::new(PlotPoints::new(line)).color(Color32::from_rgb(240, 190, 40)).width(1.5));
-                                pu.points(Points::new(PlotPoints::new(cur_poly.clone())).radius(3.0).color(Color32::from_rgb(240, 190, 40)));
+                                pu.line(Line::new(PlotPoints::new(line)).color(Color32::from_rgb(240, 190, 40)).width(1.5_f32));
+                                pu.points(Points::new(PlotPoints::new(cur_poly.clone())).radius(3.0_f32).color(Color32::from_rgb(240, 190, 40)));
                                 // Highlight the first vertex as a close target (green when the cursor is in range).
                                 if cur_poly.len() >= 3 {
                                     let hot = ptr.map(near_first).unwrap_or(false);
                                     let col = if hot { Color32::from_rgb(80, 220, 120) } else { Color32::from_rgb(240, 190, 40) };
-                                    pu.points(Points::new(PlotPoints::new(vec![cur_poly[0]])).radius(if hot {7.0} else {5.0}).color(col));
+                                    pu.points(Points::new(PlotPoints::new(vec![cur_poly[0]])).radius(if hot {7.0_f32} else {5.0_f32}).color(col));
                                 }
                             }
                             // Place a vertex on click OR release (forgiving if the mouse moves while clicking).
@@ -2696,8 +2696,8 @@ impl FlowCytoApp {
                         DrawMode::Quadrant => {
                             if let Some(p) = ptr {
                                 let (x0, x1, y0, y1) = (bounds.min()[0], bounds.max()[0], bounds.min()[1], bounds.max()[1]);
-                                pu.line(Line::new(PlotPoints::new(vec![[p.x, y0], [p.x, y1]])).color(Color32::from_rgb(240, 190, 40)).width(1.2));
-                                pu.line(Line::new(PlotPoints::new(vec![[x0, p.y], [x1, p.y]])).color(Color32::from_rgb(240, 190, 40)).width(1.2));
+                                pu.line(Line::new(PlotPoints::new(vec![[p.x, y0], [p.x, y1]])).color(Color32::from_rgb(240, 190, 40)).width(1.2_f32));
+                                pu.line(Line::new(PlotPoints::new(vec![[x0, p.y], [x1, p.y]])).color(Color32::from_rgb(240, 190, 40)).width(1.2_f32));
                             }
                             if r_clicked { if let Some(p) = ptr { new_quadrant = Some([p.x, p.y]); } }
                         }
@@ -2706,7 +2706,7 @@ impl FlowCytoApp {
                                 let handles: Vec<[f64; 2]> = gate_handles(shape).iter()
                                     .map(|p| [xt.forward(gxt.inverse(p[0])).clamp(gate_clamp.0, gate_clamp.1),
                                               yt.forward(gyt.inverse(p[1])).clamp(gate_clamp.2, gate_clamp.3)]).collect();
-                                pu.points(Points::new(PlotPoints::new(handles.clone())).radius(5.0).color(Color32::from_rgb(240, 190, 40)));
+                                pu.points(Points::new(PlotPoints::new(handles.clone())).radius(5.0_f32).color(Color32::from_rgb(240, 190, 40)));
                                 let w = bounds.width().max(1e-9); let h = bounds.height().max(1e-9);
                                 let to_gate = |p: PlotPoint| [gxt.forward(xt.inverse(p.x)), gyt.forward(yt.inverse(p.y))];
                                 if r_started && can_start {
@@ -3109,7 +3109,7 @@ impl FlowCytoApp {
             if !back_pts.is_empty() {
                 let c = if dark { Color32::from_rgba_unmultiplied(120, 140, 175, 55) }
                         else { Color32::from_rgba_unmultiplied(90, 110, 150, 55) };
-                pu.points(Points::new(PlotPoints::new(back_pts.clone())).radius(1.1).color(c)
+                pu.points(Points::new(PlotPoints::new(back_pts.clone())).radius(1.1_f32).color(c)
                     .name("parent (backgate)"));
             }
 
@@ -3117,7 +3117,7 @@ impl FlowCytoApp {
             if !ref_pts.is_empty() {
                 let grey = if dark { Color32::from_rgba_unmultiplied(170, 170, 170, 70) }
                            else { Color32::from_rgba_unmultiplied(110, 110, 110, 70) };
-                pu.points(Points::new(PlotPoints::new(ref_pts.clone())).radius(1.2).color(grey)
+                pu.points(Points::new(PlotPoints::new(ref_pts.clone())).radius(1.2_f32).color(grey)
                     .name(format!("ref: {}", ref_name)));
             }
 
@@ -3128,7 +3128,7 @@ impl FlowCytoApp {
                 for (k, pts) in buckets.iter().enumerate() {
                     if pts.is_empty() { continue; }
                     pu.points(Points::new(PlotPoints::new(pts.clone()))
-                        .radius(1.4).color(density_color(k, N_BUCKETS, dark, cmap)));
+                        .radius(1.4_f32).color(density_color(k, N_BUCKETS, dark, cmap)));
                 }
             }
 
@@ -3137,7 +3137,7 @@ impl FlowCytoApp {
                 let cc = if dark { Color32::from_rgba_unmultiplied(235, 235, 235, 130) }
                          else { Color32::from_rgba_unmultiplied(40, 40, 40, 130) };
                 for seg in &contours {
-                    pu.line(Line::new(PlotPoints::new(vec![seg[0], seg[1]])).color(cc).width(0.8));
+                    pu.line(Line::new(PlotPoints::new(vec![seg[0], seg[1]])).color(cc).width(0.8_f32));
                 }
             }
 
@@ -3152,7 +3152,7 @@ impl FlowCytoApp {
                     .collect();
                 if pts.len() >= 2 {
                     pu.polygon(PlotPolygon::new(PlotPoints::new(pts.clone()))
-                        .stroke(Stroke::new(1.6, outline)).fill_color(fill));
+                        .stroke(Stroke::new(1.6_f32, outline)).fill_color(fill));
                     let anchor = shape.label_anchor();
                     let ax = xt.forward(gxt.inverse(anchor[0])).clamp(gate_clamp.0, gate_clamp.1);
                     let ay = yt.forward(gyt.inverse(anchor[1])).clamp(gate_clamp.2, gate_clamp.3);
@@ -3176,7 +3176,7 @@ impl FlowCytoApp {
                         if let (Some(s), Some(c)) = (cur_ds, cur_dc) {
                             let band = rubber_band(mode, s, c);
                             pu.line(Line::new(PlotPoints::new(band))
-                                .color(Color32::from_rgb(240, 190, 40)).width(1.5));
+                                .color(Color32::from_rgb(240, 190, 40)).width(1.5_f32));
                         }
                         if r_started { next_ds = ptr.map(|p| [p.x, p.y]); next_dc = next_ds; }
                         if r_dragged { if let Some(p) = ptr { next_dc = Some([p.x, p.y]); } }
@@ -3201,15 +3201,15 @@ impl FlowCytoApp {
                             let mut line: Vec<[f64; 2]> = cur_poly.clone();
                             if let Some(p) = ptr { line.push([p.x, p.y]); }
                             pu.line(Line::new(PlotPoints::new(line))
-                                .color(Color32::from_rgb(240, 190, 40)).width(1.5));
+                                .color(Color32::from_rgb(240, 190, 40)).width(1.5_f32));
                             pu.points(Points::new(PlotPoints::new(cur_poly.clone()))
-                                .radius(3.0).color(Color32::from_rgb(240, 190, 40)));
+                                .radius(3.0_f32).color(Color32::from_rgb(240, 190, 40)));
                             // Highlight the first vertex as a close target (green when the cursor is in range).
                             if cur_poly.len() >= 3 {
                                 let hot = ptr.map(near_first).unwrap_or(false);
                                 let col = if hot { Color32::from_rgb(80, 220, 120) } else { Color32::from_rgb(240, 190, 40) };
                                 pu.points(Points::new(PlotPoints::new(vec![cur_poly[0]]))
-                                    .radius(if hot { 7.0 } else { 5.0 }).color(col));
+                                    .radius(if hot { 7.0_f32 } else { 5.0_f32 }).color(col));
                             }
                         }
                         // Place a vertex on click OR release (forgiving if the mouse moves while clicking).
@@ -3228,7 +3228,7 @@ impl FlowCytoApp {
                                           yt.forward(gyt.inverse(p[1])).clamp(gate_clamp.2, gate_clamp.3)])
                                 .collect();
                             pu.points(Points::new(PlotPoints::new(handles.clone()))
-                                .radius(5.0).color(Color32::from_rgb(240, 190, 40)));
+                                .radius(5.0_f32).color(Color32::from_rgb(240, 190, 40)));
                             let w = bounds.width().max(1e-9);
                             let h = bounds.height().max(1e-9);
                             // gate-display coords of the cursor (this gate's own transforms)
@@ -3269,9 +3269,9 @@ impl FlowCytoApp {
                         if let Some(p) = ptr {
                             let (x0, x1, y0, y1) = (bounds.min()[0], bounds.max()[0], bounds.min()[1], bounds.max()[1]);
                             pu.line(Line::new(PlotPoints::new(vec![[p.x, y0], [p.x, y1]]))
-                                .color(Color32::from_rgb(240, 190, 40)).width(1.2));
+                                .color(Color32::from_rgb(240, 190, 40)).width(1.2_f32));
                             pu.line(Line::new(PlotPoints::new(vec![[x0, p.y], [x1, p.y]]))
-                                .color(Color32::from_rgb(240, 190, 40)).width(1.2));
+                                .color(Color32::from_rgb(240, 190, 40)).width(1.2_f32));
                         }
                         if r_clicked {
                             if let Some(p) = ptr { new_quadrant = Some([p.x, p.y]); }
@@ -3496,11 +3496,11 @@ impl FlowCytoApp {
             let (ymin, ymax) = (bounds.min()[1], bounds.max()[1]);
 
             for (name, color, pts) in &series {
-                pu.line(Line::new(PlotPoints::new(pts.clone())).color(*color).width(1.6).name(name.as_str()));
+                pu.line(Line::new(PlotPoints::new(pts.clone())).color(*color).width(1.6_f32).name(name.as_str()));
             }
             for (name, color, a, b) in &range_gates {
-                pu.line(Line::new(PlotPoints::new(vec![[*a, ymin], [*a, ymax]])).color(*color).width(1.2));
-                pu.line(Line::new(PlotPoints::new(vec![[*b, ymin], [*b, ymax]])).color(*color).width(1.2));
+                pu.line(Line::new(PlotPoints::new(vec![[*a, ymin], [*a, ymax]])).color(*color).width(1.2_f32));
+                pu.line(Line::new(PlotPoints::new(vec![[*b, ymin], [*b, ymax]])).color(*color).width(1.2_f32));
                 pu.text(PlotText::new(PlotPoint::new((a + b) / 2.0, ymax), RichText::new(name).color(*color).size(11.0)));
             }
 
@@ -3513,7 +3513,7 @@ impl FlowCytoApp {
                 if let (Some(s), Some(c)) = (cur_ds, cur_dc) {
                     let (lo, hi) = (s[0].min(c[0]), s[0].max(c[0]));
                     pu.polygon(PlotPolygon::new(PlotPoints::new(vec![[lo, ymin], [hi, ymin], [hi, ymax], [lo, ymax]]))
-                        .stroke(Stroke::new(1.2, Color32::from_rgb(240, 190, 40)))
+                        .stroke(Stroke::new(1.2_f32, Color32::from_rgb(240, 190, 40)))
                         .fill_color(Color32::from_rgba_unmultiplied(240, 190, 40, 30)));
                 }
                 if started { next_ds = ptr.map(|p| [p.x, 0.0]); next_dc = next_ds; }
@@ -4383,7 +4383,7 @@ impl FlowCytoApp {
                         .show(ui, |pu| {
                             for (gi, pts) in series.iter().enumerate() {
                                 pu.points(Points::new(PlotPoints::new(pts.clone()))
-                                    .radius(4.0).color(sample_color(gi)).name(&groups[gi]));
+                                    .radius(4.0_f32).color(sample_color(gi)).name(&groups[gi]));
                             }
                         });
                 }
@@ -4549,11 +4549,11 @@ impl FlowCytoApp {
             Plot::new("titration_plot").height(240.0).allow_scroll(false)
                 .x_axis_label(xlab).y_axis_label("stain index")
                 .show(ui, |pu| {
-                    pu.line(Line::new(PlotPoints::new(pts.clone())).color(teal).width(1.5));
-                    pu.points(Points::new(PlotPoints::new(pts)).radius(4.0).color(teal));
+                    pu.line(Line::new(PlotPoints::new(pts.clone())).color(teal).width(1.5_f32));
+                    pu.points(Points::new(PlotPoints::new(pts)).radius(4.0_f32).color(teal));
                     if let Some(bp) = best.and_then(|bi| xof(rows[bi].conc).map(|x| [x, rows[bi].si])) {
                         pu.points(Points::new(PlotPoints::new(vec![bp]))
-                            .radius(7.0).color(Color32::from_rgb(240, 190, 40)));
+                            .radius(7.0_f32).color(Color32::from_rgb(240, 190, 40)));
                     }
                 });
         }
@@ -4988,7 +4988,7 @@ impl FlowCytoApp {
                                         for (k, pts) in buckets.iter().enumerate() {
                                             if pts.is_empty() { continue; }
                                             pu.points(Points::new(PlotPoints::new(pts.clone()))
-                                                .radius(1.0).color(density_color(k, N_BUCKETS, dark, cmap)));
+                                                .radius(1.0_f32).color(density_color(k, N_BUCKETS, dark, cmap)));
                                         }
                                     });
                             });
@@ -5823,7 +5823,7 @@ fn themed_visuals(dark: bool) -> egui::Visuals {
     let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     let accent = Color32::from_rgb(38, 162, 156);
     v.selection.bg_fill = accent.linear_multiply(if dark { 0.55 } else { 0.35 });
-    v.selection.stroke = Stroke::new(1.0, accent);
+    v.selection.stroke = Stroke::new(1.0_f32, accent);
     v.hyperlink_color = accent;
 
     if dark {
@@ -5836,18 +5836,18 @@ fn themed_visuals(dark: bool) -> egui::Visuals {
         v.extreme_bg_color = Color32::from_rgb(18, 20, 25);   // text edits, plot background
         v.widgets.noninteractive.bg_fill = panel;
         v.widgets.noninteractive.weak_bg_fill = panel;
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(46, 51, 60));
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(192, 198, 207));
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(46, 51, 60));
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(192, 198, 207));
         v.widgets.inactive.bg_fill = widget;
         v.widgets.inactive.weak_bg_fill = widget;
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(58, 64, 75));
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(208, 213, 221));
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(58, 64, 75));
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(208, 213, 221));
         v.widgets.hovered.bg_fill = widget_hi;
         v.widgets.hovered.weak_bg_fill = widget_hi;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, accent.linear_multiply(0.75));
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, accent.linear_multiply(0.75));
         v.widgets.active.bg_fill = accent.linear_multiply(0.9);
         v.widgets.active.weak_bg_fill = accent.linear_multiply(0.9);
-        v.widgets.active.bg_stroke = Stroke::new(1.0, accent);
+        v.widgets.active.bg_stroke = Stroke::new(1.0_f32, accent);
     } else {
         let panel = Color32::from_rgb(252, 252, 253);
         let widget = Color32::from_rgb(255, 255, 255);
@@ -5858,18 +5858,18 @@ fn themed_visuals(dark: bool) -> egui::Visuals {
         v.extreme_bg_color = Color32::from_rgb(255, 255, 255);
         v.widgets.noninteractive.bg_fill = panel;
         v.widgets.noninteractive.weak_bg_fill = panel;
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(223, 227, 233));
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(58, 64, 72));
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(223, 227, 233));
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(58, 64, 72));
         v.widgets.inactive.bg_fill = widget;
         v.widgets.inactive.weak_bg_fill = Color32::from_rgb(244, 246, 248);
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(214, 219, 226));
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(44, 49, 57));
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(214, 219, 226));
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(44, 49, 57));
         v.widgets.hovered.bg_fill = widget_hi;
         v.widgets.hovered.weak_bg_fill = widget_hi;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, accent.linear_multiply(0.8));
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, accent.linear_multiply(0.8));
         v.widgets.active.bg_fill = accent.linear_multiply(0.22);
         v.widgets.active.weak_bg_fill = accent.linear_multiply(0.22);
-        v.widgets.active.bg_stroke = Stroke::new(1.0, accent);
+        v.widgets.active.bg_stroke = Stroke::new(1.0_f32, accent);
     }
 
     let r = egui::Rounding::same(6.0);
