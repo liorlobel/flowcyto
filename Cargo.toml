@@ -9,6 +9,14 @@ license = "MIT"
 name = "flowcyto"
 path = "src/main.rs"
 
+[profile.release]
+# Batch A perf tuning: LTO + single codegen unit let the numeric core
+# (compensation, transforms, scatter binning) inline across crates. Costs a
+# longer link; release builds are already ~12 s. overflow-checks stays off —
+# the one historical overflow (fcs.rs $PAR×$TOT) is guarded by checked_mul.
+lto = "thin"
+codegen-units = 1
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

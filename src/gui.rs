@@ -307,6 +307,28 @@ struct LoadState {
     fresh: bool,
 }
 
+/// Everything a scatter-rebuild worker needs. The UI thread does only the cheap
+/// parts (gather the two raw channels, filter the population/backgate indices);
+/// the heavy work — transforms, density histogram, buckets, contours, heat grid —
+/// runs in `compute_scatter` off-thread.
+struct ScatterInput {
+    raw_x: Vec<f64>,      // raw values of channel xi, one per event
+    raw_y: Vec<f64>,      // raw values of channel yi, one per event
+    xt: AxisTransform,
+    yt: AxisTransform,
+    kept: Vec<usize>,     // event indices inside the active population
+    back_idx: Vec<usize>, // parent-population indices for backgating (empty = off)
+    show_contours: bool,
+    xi: usize,
+    yi: usize,
+    pop: Option<u32>,
+}
+
+/// In-flight scatter rebuild; the result lands in `self.scatter` via `poll_scatter`.
+struct ScatterJob {
+    rx: std::sync::mpsc::Receiver<ScatterCache>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum HistNorm { Modal, Count }
 
@@ -493,6 +515,7 @@ pub struct FlowCytoApp {
     show_help: bool,              // keyboard-shortcuts overlay (F1 / ?)
     viewport_title: String,       // last title sent to the OS (only re-sent on change)
     loading: Option<LoadState>,   // background sample load in flight (parse + compensate)
+    scatter_job: Option<ScatterJob>, // background scatter rebuild in flight
 
     needs_reprocess: bool,
     needs_rescatter: bool,
@@ -564,6 +587,7 @@ impl Default for FlowCytoApp {
             show_help: false,
             viewport_title: "flowcyto".into(),
             loading: None,
+            scatter_job: None,
             needs_reprocess: false, needs_rescatter: false, needs_regate: false,
             #[cfg(target_os = "macos")]
             menu: None,
@@ -804,6 +828,11 @@ impl FlowCytoApp {
         self.channel_tf.get(ch).cloned().unwrap_or(AxisTransform::Linear)
     }
 
+    /// Kick off a scatter rebuild on a worker thread. The heavy part (transforms,
+    /// density histogram, bucketing, contours, heat grid) moves off the UI thread
+    /// so gating/recompensing a million-event file doesn't freeze the window; the
+    /// old plot stays on screen until the new one lands. The UI thread only does
+    /// the cheap gathers: the two raw channels and the population/backgate masks.
     fn rebuild_scatter(&mut self) {
         let (n_events, n_params) = match &self.fcs {
             Some(f) => (f.n_events, f.n_params()), None => return,
@@ -814,76 +843,66 @@ impl FlowCytoApp {
 
         let xi = self.x_ch.min(n_params - 1);
         let yi = self.y_ch.min(n_params - 1);
-        let xt = self.cur_tf(xi).compile();
-        let yt = self.cur_tf(yi).compile();
+        let xt = self.cur_tf(xi);
+        let yt = self.cur_tf(yi);
 
         // "Gate from here": restrict to the active population's events.
         let kept: Vec<usize> = match self.active_pop.map(|p| self.pop_mask(p)) {
             Some(m) => (0..n_events).filter(|&e| m.get(e).copied().unwrap_or(false)).collect(),
             None => (0..n_events).collect(),
         };
-        let nk = kept.len();
-
-        // Display-space coords of the kept events.
-        let dx: Vec<f64> = kept.iter().map(|&e| xt.forward(self.compensated[e * n_params + xi])).collect();
-        let dy: Vec<f64> = kept.iter().map(|&e| yt.forward(self.compensated[e * n_params + yi])).collect();
-
-        let mut buckets: Vec<Vec<[f64; 2]>> = vec![Vec::new(); N_BUCKETS];
-        let mut contours: Vec<[[f64; 2]; 2]> = Vec::new();
-        let mut heat: Option<HeatGrid> = None;
-        if nk > 0 {
-            let (xmin, xmax) = data_range(&dx);
-            let (ymin, ymax) = data_range(&dy);
-            let hist = density_hist(&dx, &dy, DENSITY_BINS, xmin, xmax, ymin, ymax);
-            let max_d = hist.iter().flat_map(|r| r.iter()).copied().max().unwrap_or(1).max(1);
-            let n_sample = MAX_SCATTER.min(nk);
-            let step = (nk / n_sample).max(1);
-            for k in (0..nk).step_by(step) {
-                let (x, y) = (dx[k], dy[k]);
-                let bx = bin_of(x, xmin, xmax, DENSITY_BINS);
-                let by = bin_of(y, ymin, ymax, DENSITY_BINS);
-                let t = (hist[bx][by] as f64 / max_d as f64).sqrt();
-                let b = ((t * (N_BUCKETS - 1) as f64) as usize).min(N_BUCKETS - 1);
-                buckets[b].push([x, y]);
-            }
-            if self.show_contours {
-                let levels: Vec<f64> = [0.04, 0.10, 0.20, 0.35, 0.55, 0.80]
-                    .iter().map(|f| f * max_d as f64).collect();
-                contours = contour_segments(&hist, DENSITY_BINS, xmin, xmax, ymin, ymax, &levels);
-            }
-            // Normalized density grid for the filled-heatmap mode.
-            let mut t = vec![0.0f32; DENSITY_BINS * DENSITY_BINS];
-            for bx in 0..DENSITY_BINS {
-                for by in 0..DENSITY_BINS {
-                    let c = hist[bx][by];
-                    if c > 0 { t[by * DENSITY_BINS + bx] = ((c as f64 / max_d as f64).sqrt()) as f32; }
-                }
-            }
-            heat = Some(HeatGrid { t, n: DENSITY_BINS, extent: [xmin, xmax, ymin, ymax] });
-        }
 
         // Backgating: parent population's events (greyed) for context behind the child.
-        let back_pts: Vec<[f64; 2]> = if self.backgate {
+        let back_idx: Vec<usize> = if self.backgate {
             if let Some(ap) = self.active_pop {
                 let parent = self.gates.iter().find(|g| g.id == ap).and_then(|g| g.parent);
                 let pmask = match parent { Some(pid) => self.pop_mask(pid), None => vec![true; n_events] };
-                let idxs: Vec<usize> = (0..n_events).filter(|&e| pmask.get(e).copied().unwrap_or(false)).collect();
-                let step = (idxs.len() / REF_OVERLAY_MAX.min(idxs.len()).max(1)).max(1);
-                idxs.iter().step_by(step)
-                    .map(|&e| [xt.forward(self.compensated[e * n_params + xi]), yt.forward(self.compensated[e * n_params + yi])])
-                    .collect()
+                (0..n_events).filter(|&e| pmask.get(e).copied().unwrap_or(false)).collect()
             } else { Vec::new() }
         } else { Vec::new() };
 
-        self.scatter = Some(ScatterCache {
-            buckets, x_ch: xi, y_ch: yi,
-            x_label: self.cur_tf(xi).key(),
-            y_label: self.cur_tf(yi).key(),
-            pop: self.active_pop,
-            back_pts,
-            contours,
-            heat,
+        // Gather the two raw channels (strided copy — cheap next to the transforms).
+        let mut raw_x = Vec::with_capacity(n_events);
+        let mut raw_y = Vec::with_capacity(n_events);
+        for e in 0..n_events {
+            raw_x.push(self.compensated[e * n_params + xi]);
+            raw_y.push(self.compensated[e * n_params + yi]);
+        }
+
+        let inp = std::sync::Arc::new(ScatterInput {
+            raw_x, raw_y, xt, yt, kept, back_idx,
+            show_contours: self.show_contours,
+            xi, yi, pop: self.active_pop,
         });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("scatter".into()).spawn({
+            let inp = inp.clone();
+            let tx = tx.clone();
+            move || { let _ = tx.send(compute_scatter(&inp)); }
+        });
+        if spawned.is_err() {
+            // No OS thread available: compute inline (correct, just blocking).
+            self.scatter = Some(compute_scatter(&inp));
+        } else {
+            self.scatter_job = Some(ScatterJob { rx });
+        }
+    }
+
+    /// Apply a finished scatter rebuild; keep ticking while the worker runs.
+    fn poll_scatter(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.scatter_job.take() else { return };
+        match job.rx.try_recv() {
+            Ok(cache) => { self.scatter = Some(cache); }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.scatter_job = Some(job);
+                ctx.request_repaint();
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                // compute_scatter is total (its guards yield an empty cache), so
+                // this should be unreachable — drop the stale plot rather than spin.
+                self.status = format!("{} Scatter rebuild failed", icon::WARNING);
+            }
+        }
     }
 
     /// Density buckets for an arbitrary channel pair (grid cells). Respects the
@@ -1531,6 +1550,7 @@ impl eframe::App for FlowCytoApp {
             self.rebuild_scatter();
             self.needs_rescatter = false;
         }
+        self.poll_scatter(ctx);
 
         if self.draw_mode != DrawMode::Navigate {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -3197,7 +3217,9 @@ impl FlowCytoApp {
                 || s.y_label != cur_yt.key()
                 || s.pop != self.active_pop
         }).unwrap_or(true);
-        if stale { self.rebuild_scatter(); }
+        // (re)build on demand — but only when no worker is already running, or
+        // every frame would spawn another job while the last one is in flight.
+        if stale && self.scatter_job.is_none() { self.rebuild_scatter(); }
 
         // Reference-overlay: rebuild if the chosen sample / channels / transforms changed.
         if self.ref_sample.is_some() {
@@ -5865,6 +5887,74 @@ fn bucketize(dx: &[f64], dy: &[f64], cap: usize) -> Vec<Vec<[f64; 2]>> {
         buckets[b].push([x, y]);
     }
     buckets
+}
+
+/// The heavy half of a scatter rebuild: transforms, density histogram, buckets,
+/// contours and the heat grid. Pure over its input — runs on the scatter worker
+/// thread, so it must never touch FlowCytoApp state. Mirrors the old synchronous
+/// rebuild_scatter body exactly (same sampling steps, same contour levels).
+fn compute_scatter(inp: &ScatterInput) -> ScatterCache {
+    let xt = inp.xt.compile();
+    let yt = inp.yt.compile();
+
+    // Display-space coords of the kept events.
+    let dx: Vec<f64> = inp.kept.iter().map(|&e| xt.forward(inp.raw_x[e])).collect();
+    let dy: Vec<f64> = inp.kept.iter().map(|&e| yt.forward(inp.raw_y[e])).collect();
+    let nk = dx.len();
+
+    let mut buckets: Vec<Vec<[f64; 2]>> = vec![Vec::new(); N_BUCKETS];
+    let mut contours: Vec<[[f64; 2]; 2]> = Vec::new();
+    let mut heat: Option<HeatGrid> = None;
+    if nk > 0 {
+        let (xmin, xmax) = data_range(&dx);
+        let (ymin, ymax) = data_range(&dy);
+        let hist = density_hist(&dx, &dy, DENSITY_BINS, xmin, xmax, ymin, ymax);
+        let max_d = hist.iter().flat_map(|r| r.iter()).copied().max().unwrap_or(1).max(1);
+        let n_sample = MAX_SCATTER.min(nk);
+        let step = (nk / n_sample).max(1);
+        for k in (0..nk).step_by(step) {
+            let (x, y) = (dx[k], dy[k]);
+            let bx = bin_of(x, xmin, xmax, DENSITY_BINS);
+            let by = bin_of(y, ymin, ymax, DENSITY_BINS);
+            let t = (hist[bx][by] as f64 / max_d as f64).sqrt();
+            let b = ((t * (N_BUCKETS - 1) as f64) as usize).min(N_BUCKETS - 1);
+            buckets[b].push([x, y]);
+        }
+        if inp.show_contours {
+            let levels: Vec<f64> = [0.04, 0.10, 0.20, 0.35, 0.55, 0.80]
+                .iter().map(|f| f * max_d as f64).collect();
+            contours = contour_segments(&hist, DENSITY_BINS, xmin, xmax, ymin, ymax, &levels);
+        }
+        // Normalized density grid for the filled-heatmap mode.
+        let mut t = vec![0.0f32; DENSITY_BINS * DENSITY_BINS];
+        for bx in 0..DENSITY_BINS {
+            for by in 0..DENSITY_BINS {
+                let c = hist[bx][by];
+                if c > 0 { t[by * DENSITY_BINS + bx] = ((c as f64 / max_d as f64).sqrt()) as f32; }
+            }
+        }
+        heat = Some(HeatGrid { t, n: DENSITY_BINS, extent: [xmin, xmax, ymin, ymax] });
+    }
+
+    // Backgating: parent population's events (greyed) for context behind the child.
+    let back_pts: Vec<[f64; 2]> = if inp.back_idx.is_empty() {
+        Vec::new()
+    } else {
+        let step = (inp.back_idx.len() / REF_OVERLAY_MAX.min(inp.back_idx.len()).max(1)).max(1);
+        inp.back_idx.iter().step_by(step)
+            .map(|&e| [xt.forward(inp.raw_x[e]), yt.forward(inp.raw_y[e])])
+            .collect()
+    };
+
+    ScatterCache {
+        buckets, x_ch: inp.xi, y_ch: inp.yi,
+        x_label: inp.xt.key(),
+        y_label: inp.yt.key(),
+        pop: inp.pop,
+        back_pts,
+        contours,
+        heat,
+    }
 }
 
 fn density_hist(xs: &[f64], ys: &[f64], n: usize, xlo: f64, xhi: f64, ylo: f64, yhi: f64) -> Vec<Vec<u32>> {

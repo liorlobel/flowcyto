@@ -1,0 +1,32 @@
+name: Security audit
+
+# Fails on any NEW security advisory in the dependency tree. Current
+# no-fix-yet advisories are listed with justification in audit.toml; when an
+# upstream patch lands, removing the entry here turns the gate back on for it.
+# Also runs weekly on a schedule so a newly published advisory is caught even
+# without a code change.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: "23 4 * * 1" # Mondays 04:23 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: cargo audit
+        run: cargo audit

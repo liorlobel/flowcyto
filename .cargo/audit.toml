@@ -1,0 +1,36 @@
+# cargo-audit configuration — consumed by `cargo audit` locally and by
+# .github/workflows/security.yml. Every entry is an advisory with NO patched
+# release at the time of writing, in a dependency we don't control directly.
+# Each is re-checked whenever this file is touched; entries whose upstream
+# fix lands must be REMOVED so the gate starts guarding them again.
+
+[advisories]
+ignore = [
+    # ── rustls / webpki-roots (via ureq — the update-checker's only network path) ──
+    # No patched 0.23.x released yet; exposure is one opt-in HTTPS call to
+    # api.github.com, never user data. Remove when ureq pulls a fixed rustls.
+    "RUSTSEC-2026-0285", # TLS 1.3 handshake accepted across encryption levels
+    "RUSTSEC-2026-0346", # Debug impls expose TLS secrets (we never Debug a session)
+    "RUSTSEC-2026-0348", # Brotli cert decompression pre-auth allocation
+    "RUSTSEC-2026-0349", # Unauthenticated ServerHello downgrade
+    "RUSTSEC-2026-0382", # distrusted intermediates accepted (rustls-webpki)
+    "RUSTSEC-2026-0381", # emSign intermediates trusted (webpki-roots)
+
+    # ── zip (via rust_xlsxwriter — we only WRITE xlsx; extraction APIs unused) ──
+    "RUSTSEC-2026-0367", "RUSTSEC-2026-0368", "RUSTSEC-2026-0369",
+    "RUSTSEC-2026-0429", "RUSTSEC-2026-0545", "RUSTSEC-2026-0546",
+    "RUSTSEC-2026-0547", "RUSTSEC-2026-0548",
+
+    # ── serde_json (we parse our own session JSON + GitHub's API response) ──
+    "RUSTSEC-2026-0649", # RawValue-from-Map skips validation
+    "RUSTSEC-2026-0650", # stack overflow on deeply nested input
+    "RUSTSEC-2026-0659", # non-UTF-8 error message on bool map key
+
+    # ── quick-xml (build-time only: winresource resource compiler) ──
+    "RUSTSEC-2026-0194", "RUSTSEC-2026-0195",
+
+    # ── webbrowser / url (via egui-winit 0.29 — DELETED by the egui 0.38 upgrade; ──
+    # ── entries stay only until that batch lands, then this block goes too) ──
+    "RUSTSEC-2026-0257", # Unix BROWSER argument injection
+    "RUSTSEC-2026-0592", # Url::origin() stack overflow on blob: URLs
+]
