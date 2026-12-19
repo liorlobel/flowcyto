@@ -517,6 +517,15 @@ pub struct FlowCytoApp {
     loading: Option<LoadState>,   // background sample load in flight (parse + compensate)
     scatter_job: Option<ScatterJob>, // background scatter rebuild in flight
 
+    // Crash-recovery autosave (Batch C): throttled mirror of the session JSON in
+    // the temp dir, offered back on the next launch. See `autosave_tick`.
+    autosave_timer: f32,          // seconds since last autosave attempt
+    autosave_disabled: bool,      // temp dir unwritable — stop trying
+    autosave_checked: bool,       // first-frame restore check done
+    autosave_prompt: Option<Session>, // unsaved session awaiting a restore/discard choice
+    autosave_heartbeat: Option<std::thread::JoinHandle<()>>, // pings an idle window so autosave ticks
+    autosave_running: std::sync::Arc<std::sync::atomic::AtomicBool>, // false on clean exit → thread stops
+
     needs_reprocess: bool,
     needs_rescatter: bool,
     needs_regate: bool,
@@ -588,6 +597,12 @@ impl Default for FlowCytoApp {
             viewport_title: "flowcyto".into(),
             loading: None,
             scatter_job: None,
+            autosave_timer: 0.0,
+            autosave_disabled: false,
+            autosave_checked: false,
+            autosave_prompt: None,
+            autosave_heartbeat: None,
+            autosave_running: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             needs_reprocess: false, needs_rescatter: false, needs_regate: false,
             #[cfg(target_os = "macos")]
             menu: None,
@@ -1567,6 +1582,7 @@ impl eframe::App for FlowCytoApp {
         self.poll_qc(ctx);
         self.poll_updates(ctx);
         self.poll_load(ctx);
+        self.autosave_tick(ctx);
         self.handle_keys(ctx);
 
         self.panel_top(ctx);
@@ -1593,7 +1609,44 @@ impl eframe::App for FlowCytoApp {
                 });
         }
 
+        // Crash-recovery: an autosave left by a previous session (crash, kill, or
+        // plain forgetfulness) is offered back once, here, before any panel work.
+        if self.autosave_prompt.is_some() {
+            let mut restore = false;
+            let mut discard = false;
+            egui::Window::new("Unsaved session found")
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .collapsible(false)
+                .resizable(false)
+                .movable(false)
+                .show(ctx, |ui| {
+                    ui.label("flowcyto closed without a manual session save.");
+                    ui.label("Restore the unsaved workspace, or discard it?");
+                    ui.horizontal(|ui| {
+                        if ui.button("Restore").clicked() { restore = true; }
+                        if ui.button("Discard").clicked() { discard = true; }
+                    });
+                });
+            if restore {
+                if let Some(session) = self.autosave_prompt.take() {
+                    let _ = std::fs::remove_file(Self::autosave_path()); // consumed
+                    self.apply_session(session, "crash autosave");
+                }
+            } else if discard {
+                self.autosave_prompt = None;
+                let _ = std::fs::remove_file(Self::autosave_path());
+                self.status = "Discarded unsaved session.".into();
+            }
+        }
+
         self.poll_screenshot(ctx);
+    }
+
+    /// eframe calls this on clean exit — stop the autosave heartbeat thread so a
+    /// sleeping 2 s tick never delays process shutdown. (On a crash the thread
+    /// dies with the process; that's exactly when the autosave file is wanted.)
+    fn save(&mut self, _storage: &mut dyn eframe::Storage) {
+        self.autosave_running.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -2527,9 +2580,11 @@ impl FlowCytoApp {
 
     // ── Session save / load ───────────────────────────────────────────
 
-    fn save_session(&mut self) {
-        if self.samples.is_empty() { self.status = "No workspace to save.".into(); return; }
-        let session = Session {
+    /// Snapshot of the current workspace as a [`Session`] (same payload the manual
+    /// save writes; shared by save_session, the crash-recovery autosave and the
+    /// restore prompt).
+    fn current_session(&self) -> Session {
+        Session {
             sample_paths: self.samples.iter().map(|s| s.path.clone()).collect(),
             groups: self.samples.iter().map(|s| s.group.clone()).collect(),
             active_sample: self.active_sample,
@@ -2543,7 +2598,12 @@ impl FlowCytoApp {
             hist_ch: self.hist_ch,
             gates: self.gates.clone(),
             spill_override: self.spill_override.clone(),
-        };
+        }
+    }
+
+    fn save_session(&mut self) {
+        if self.samples.is_empty() { self.status = "No workspace to save.".into(); return; }
+        let session = self.current_session();
         if let Some(path) = rfd::FileDialog::new()
             .add_filter("JSON", &["json"]).set_file_name("session.json").save_file()
         {
@@ -2553,6 +2613,74 @@ impl FlowCytoApp {
                 Ok(_) => self.status = format!("Saved session ({} samples) → {}", self.samples.len(), path.display()),
                 Err(e) => self.status = format!("Session save error: {}", e),
             }
+        }
+    }
+
+    // ── Crash-recovery autosave ─────────────────────────────────────────────
+
+    /// Temp-dir location of the autosave mirror (fixed name so a crash is found
+    /// on the next launch).
+    fn autosave_path() -> std::path::PathBuf {
+        std::env::temp_dir().join("flowcyto-autosave.json")
+    }
+
+    /// Throttled autosave: every few seconds, mirror the session JSON to the temp
+    /// dir — but only when the content actually changed (the read-back compare is
+    /// a few KB). An empty workspace deletes the file (intentional fresh start);
+    /// an unwritable temp dir disables the feature for the session. Called from
+    /// `update`; never blocks long enough to matter.
+    fn autosave_tick(&mut self, ctx: &egui::Context) {
+        // First frame: offer back an autosave left by a crashed / killed session.
+        if !self.autosave_checked {
+            self.autosave_checked = true;
+            if let Ok(s) = std::fs::read_to_string(Self::autosave_path()) {
+                if let Ok(session) = serde_json::from_str::<Session>(&s) {
+                    if !session.sample_paths.is_empty() { self.autosave_prompt = Some(session); }
+                }
+            }
+        }
+
+        // Wake-up source: an idle egui window renders on demand only, and the
+        // delayed `request_repaint_after` does NOT wake it on this stack (Windows
+        // + egui-winit 0.29) — verified empirically: the frame stream stops after
+        // the last interaction. A background heartbeat issuing an immediate
+        // request_repaint() does wake it, so the timer below advances even with a
+        // perfectly still mouse. The thread exits when `autosave_running` is
+        // cleared in `save()` (eframe calls it on clean exit), so closing the
+        // window never leaves the process lingering on the sleeper.
+        if self.autosave_heartbeat.is_none() {
+            let running = self.autosave_running.clone();
+            let ctx2 = ctx.clone();
+            self.autosave_heartbeat = Some(std::thread::spawn(move || {
+                use std::sync::atomic::Ordering::Relaxed;
+                while running.load(Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    if running.load(Relaxed) { ctx2.request_repaint(); }
+                }
+            }));
+        }
+
+        // Don't overwrite (or delete) the autosave while the user is deciding.
+        if self.autosave_prompt.is_some() || self.autosave_disabled { return; }
+
+        self.autosave_timer += ctx.input(|i| i.stable_dt);
+        if self.autosave_timer < 4.0 { return; }
+        self.autosave_timer = 0.0;
+
+        let path = Self::autosave_path();
+        if self.samples.is_empty() {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+        match serde_json::to_string(&self.current_session()) {
+            Ok(s) => {
+                if std::fs::read_to_string(&path).ok().as_deref() != Some(s.as_str())
+                    && std::fs::write(&path, s).is_err()
+                {
+                    self.autosave_disabled = true;
+                }
+            }
+            Err(_) => { self.autosave_disabled = true; }
         }
     }
 
