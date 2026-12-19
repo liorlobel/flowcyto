@@ -861,13 +861,14 @@ impl FlowCytoApp {
             } else { Vec::new() }
         } else { Vec::new() };
 
-        // Gather the two raw channels (strided copy — cheap next to the transforms).
-        let mut raw_x = Vec::with_capacity(n_events);
-        let mut raw_y = Vec::with_capacity(n_events);
-        for e in 0..n_events {
-            raw_x.push(self.compensated[e * n_params + xi]);
-            raw_y.push(self.compensated[e * n_params + yi]);
-        }
+        // Gather the two raw channels (strided copy — cheap next to the transforms;
+        // each output element is an independent write, so rayon is safe here).
+        use rayon::prelude::*;
+        let mut raw_x = vec![0.0f64; n_events];
+        let mut raw_y = vec![0.0f64; n_events];
+        let comp = &self.compensated;
+        raw_x.par_iter_mut().enumerate().for_each(|(e, s)| *s = comp[e * n_params + xi]);
+        raw_y.par_iter_mut().enumerate().for_each(|(e, s)| *s = comp[e * n_params + yi]);
 
         let inp = std::sync::Arc::new(ScatterInput {
             raw_x, raw_y, xt, yt, kept, back_idx,
@@ -1483,8 +1484,11 @@ impl FlowCytoApp {
             (centers, series)
         } else {
             // ── Overlay POPULATIONS within the active sample ──
+            use rayon::prelude::*;
             let dx: Vec<f64> = (0..n_events)
-                .map(|e| xt.forward(self.compensated[e * n_params + xi])).collect();
+                .into_par_iter()
+                .map(|e| xt.forward(self.compensated[e * n_params + xi]))
+                .collect();
             let (lo, hi) = data_range(&dx);
             let span = (hi - lo).max(1e-9);
             let centers: Vec<f64> = (0..B).map(|b| lo + (b as f64 + 0.5) * span / B as f64).collect();
@@ -5897,9 +5901,11 @@ fn compute_scatter(inp: &ScatterInput) -> ScatterCache {
     let xt = inp.xt.compile();
     let yt = inp.yt.compile();
 
-    // Display-space coords of the kept events.
-    let dx: Vec<f64> = inp.kept.iter().map(|&e| xt.forward(inp.raw_x[e])).collect();
-    let dy: Vec<f64> = inp.kept.iter().map(|&e| yt.forward(inp.raw_y[e])).collect();
+    // Display-space coords of the kept events (parallel map — order-preserving,
+    // so dx/dy are bit-identical to the sequential version).
+    use rayon::prelude::*;
+    let dx: Vec<f64> = inp.kept.par_iter().map(|&e| xt.forward(inp.raw_x[e])).collect();
+    let dy: Vec<f64> = inp.kept.par_iter().map(|&e| yt.forward(inp.raw_y[e])).collect();
     let nk = dx.len();
 
     let mut buckets: Vec<Vec<[f64; 2]>> = vec![Vec::new(); N_BUCKETS];
@@ -5958,13 +5964,30 @@ fn compute_scatter(inp: &ScatterInput) -> ScatterCache {
 }
 
 fn density_hist(xs: &[f64], ys: &[f64], n: usize, xlo: f64, xhi: f64, ylo: f64, yhi: f64) -> Vec<Vec<u32>> {
-    let mut h = vec![vec![0u32; n]; n];
-    for (&x, &y) in xs.iter().zip(ys.iter()) {
-        let bx = bin_of(x, xlo, xhi, n);
-        let by = bin_of(y, ylo, yhi, n);
-        h[bx][by] = h[bx][by].saturating_add(1);
-    }
-    h
+    // Fold/reduce over per-thread histograms: integer counts sum exactly, so the
+    // result is identical regardless of the thread split.
+    use rayon::prelude::*;
+    xs.par_iter().zip(ys.par_iter())
+        .fold(
+            || vec![vec![0u32; n]; n],
+            |mut h, (&x, &y)| {
+                let bx = bin_of(x, xlo, xhi, n);
+                let by = bin_of(y, ylo, yhi, n);
+                h[bx][by] = h[bx][by].saturating_add(1);
+                h
+            },
+        )
+        .reduce(
+            || vec![vec![0u32; n]; n],
+            |mut a, b| {
+                for (ra, rb) in a.iter_mut().zip(b.iter()) {
+                    for (ca, &cb) in ra.iter_mut().zip(rb.iter()) {
+                        *ca = ca.saturating_add(cb);
+                    }
+                }
+                a
+            },
+        )
 }
 
 /// Grid marks: decades for nonlinear axes (data 0, ±10^k mapped to display);

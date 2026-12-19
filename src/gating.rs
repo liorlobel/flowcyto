@@ -143,13 +143,18 @@ pub fn gate_membership(
     let xt = gate.x_transform.compile();
     let yt = gate.y_transform.compile();
 
-    let mut mask = vec![false; n_events];
-    for ev in 0..n_events {
-        let base = ev * n_params;
-        let dx = xt.forward(events[base + xi]);
-        let dy = yt.forward(events[base + yi]);
-        mask[ev] = gate.shape.contains(dx, dy);
-    }
+    // Parallel over events: each test is an independent pure map (same result
+    // regardless of thread split), so the mask is bit-identical to sequential.
+    use rayon::prelude::*;
+    let mask: Vec<bool> = (0..n_events)
+        .into_par_iter()
+        .map(|ev| {
+            let base = ev * n_params;
+            let dx = xt.forward(events[base + xi]);
+            let dy = yt.forward(events[base + yi]);
+            gate.shape.contains(dx, dy)
+        })
+        .collect();
     Ok(mask)
 }
 

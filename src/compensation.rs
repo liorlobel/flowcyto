@@ -416,19 +416,23 @@ impl SpilloverMatrix {
 
         let mut events = fcs.events.clone();
 
-        for ev in 0..fcs.n_events {
-            let base = ev * n_params;
+        // Parallel over event rows: each row's compensation reads only its own raw
+        // values and writes only its own row — an independent per-row map, so the
+        // result is bit-identical to the sequential loop (same arithmetic order
+        // within each row).
+        use rayon::prelude::*;
+        events.par_chunks_mut(n_params).filter(|row| row.len() == n_params).for_each(|row| {
             // Extract raw fluorescence values for this event.
-            let raw: Vec<f64> = indices.iter().map(|&i| events[base + i]).collect();
+            let raw: Vec<f64> = indices.iter().map(|&i| row[i]).collect();
             // comp[j] = Σᵢ raw[i] * inv[i,j]
             for j in 0..n_spill {
                 let mut val = 0.0f64;
                 for i in 0..n_spill {
                     val += raw[i] * self.inv[(i, j)];
                 }
-                events[base + indices[j]] = val;
+                row[indices[j]] = val;
             }
-        }
+        });
         Ok(events)
     }
 }
