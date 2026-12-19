@@ -324,7 +324,7 @@ impl FlowCytoApp {
                     s.push_str(&format!("{}\t{}\t{}{}\t{}\t{:.2}\t{:.2}\t{}\n",
                         group, sample, "  ".repeat(*depth), name, count, pp, pt, fmt(mfi)));
                 }
-                ui.output_mut(|o| o.copied_text = s);
+                ui.ctx().copy_text(s);
                 self.status = "Copied batch table to clipboard (TSV).".into();
             }
             ui.horizontal(|ui| {
@@ -437,7 +437,7 @@ impl FlowCytoApp {
                         })
                         .show(ui, |pu| {
                             for (gi, pts) in series.iter().enumerate() {
-                                pu.points(Points::new(PlotPoints::new(pts.clone()))
+                                pu.points(Points::new("samples", PlotPoints::new(pts.clone()))
                                     .radius(4.0_f32).color(sample_color(gi)).name(&groups[gi]));
                             }
                         });

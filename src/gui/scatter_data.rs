@@ -14,7 +14,7 @@ pub(super) fn vertical_picker(ui: &mut egui::Ui, id_src: &str, height: f32, sele
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     let col = vis.fg_stroke.color;
     // Dropdown-style box (fill + border), matching the horizontal ComboBoxes.
-    ui.painter().rect(rect, vis.rounding, vis.weak_bg_fill, vis.bg_stroke);
+    ui.painter().rect(rect, vis.corner_radius, vis.weak_bg_fill, vis.bg_stroke, egui::StrokeKind::Middle);
     // ▾ caret (filled triangle) at the bottom, so it reads as a dropdown.
     let cx = rect.center().x;
     let cy = rect.max.y - 7.0;
@@ -31,9 +31,11 @@ pub(super) fn vertical_picker(ui: &mut egui::Ui, id_src: &str, height: f32, sele
     let pos = area.center() + egui::vec2(-sz.y / 2.0, sz.x / 2.0);
     ui.painter().add(egui::epaint::TextShape::new(pos, galley, col).with_angle(-std::f32::consts::FRAC_PI_2));
     let popup_id = ui.make_persistent_id(id_src);
-    if resp.clicked() { ui.memory_mut(|m| m.toggle_popup(popup_id)); }
+    if resp.clicked() { egui::Popup::toggle_id(ui.ctx(), popup_id); }
     let mut chosen = None;
-    egui::popup_below_widget(ui, popup_id, &resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+    egui::Popup::new(popup_id, ui.ctx().clone(), &resp, ui.layer_id())
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
         ui.set_min_width(150.0);
         egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
             for (i, opt) in options.iter().enumerate() {

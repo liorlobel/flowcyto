@@ -7,7 +7,7 @@ impl FlowCytoApp {
     pub(super) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering {
-            egui::Area::new(egui::Id::new("drop_hint")).fixed_pos(egui::pos2(20.0, 40.0)).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique("drop_hint")).fixed_pos(egui::pos2(20.0, 40.0)).show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.label(RichText::new(format!("{} Drop .fcs files to open", icon::ARROW_LINE_DOWN)).size(16.0));
                 });
@@ -15,7 +15,7 @@ impl FlowCytoApp {
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw.dropped_files.iter()
-                .filter_map(|f| f.path.clone())
+                .map(|f| f.path().to_path_buf())
                 .filter(|p| p.extension().map(|e| e.eq_ignore_ascii_case("fcs")).unwrap_or(false))
                 .collect()
         });
@@ -25,7 +25,7 @@ impl FlowCytoApp {
     /// Keyboard shortcuts. Skipped while a text field has focus so typing names
     /// or numbers is never hijacked.
     pub(super) fn handle_keys(&mut self, ctx: &egui::Context) {
-        if ctx.wants_keyboard_input() { return; }
+        if ctx.egui_wants_keyboard_input() { return; }
         use egui::Key;
         struct Keys {
             undo: bool, redo: bool, save: bool, esc: bool, help: bool,
@@ -118,7 +118,7 @@ impl FlowCytoApp {
                 A::SaveGates => self.save_gates(),
                 A::SaveSession => self.save_session(),
                 A::LoadSession => self.load_session(),
-                A::SavePlot => self.request_plot_png(),
+                A::SavePlot => self.request_plot_png(ctx),
                 A::CheckUpdates => self.start_update_check(),
                 A::Undo => self.undo(),
                 A::Redo => self.redo(),
@@ -131,8 +131,8 @@ impl FlowCytoApp {
         }
     }
 
-    pub(super) fn panel_top(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+    pub(super) fn panel_top(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.button(format!("{}  Open FCS", icon::FILE_PLUS)).clicked() {
                     if let Some(paths) = rfd::FileDialog::new()
@@ -151,12 +151,12 @@ impl FlowCytoApp {
                         for p in &recent {
                             let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                             if ui.button(name).on_hover_text(p.to_string_lossy()).clicked() {
-                                pick = Some(p.clone()); ui.close_menu();
+                                pick = Some(p.clone()); ui.close();
                             }
                         }
                         if !recent.is_empty() {
                             ui.separator();
-                            if ui.button("Clear recent").clicked() { clear = true; ui.close_menu(); }
+                            if ui.button("Clear recent").clicked() { clear = true; ui.close(); }
                         }
                     });
                     if clear { self.recent_files.clear(); self.save_recent(); }
@@ -324,8 +324,8 @@ impl FlowCytoApp {
         }
     }
 
-    pub(super) fn panel_left(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("left").resizable(true).default_width(260.0).show(ctx, |ui| {
+    pub(super) fn panel_left(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("left").resizable(true).default_size(260.0).show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 self.ui_samples(ui);
                 self.ui_channels(ui);
@@ -340,8 +340,8 @@ impl FlowCytoApp {
 
 impl FlowCytoApp {
 
-    pub(super) fn panel_status(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+    pub(super) fn panel_status(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&self.status).small());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -366,8 +366,8 @@ impl FlowCytoApp {
         });
     }
 
-    pub(super) fn panel_central(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    pub(super) fn panel_central(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().show(ui, |ui| {
             match self.active_tab {
                 ActiveTab::Plot => self.scatter_plot(ui),
                 ActiveTab::Histogram => self.histogram_view(ui),

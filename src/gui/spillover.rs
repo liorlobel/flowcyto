@@ -282,7 +282,7 @@ impl FlowCytoApp {
                                     .show(ui, |pu| {
                                         for (k, pts) in buckets.iter().enumerate() {
                                             if pts.is_empty() { continue; }
-                                            pu.points(Points::new(PlotPoints::new(pts.clone()))
+                                            pu.points(Points::new("values", PlotPoints::new(pts.clone()))
                                                 .radius(1.0_f32).color(density_color(k, N_BUCKETS, dark, cmap)));
                                         }
                                     });

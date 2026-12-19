@@ -59,7 +59,7 @@ impl FlowCytoApp {
                 for m in &r.medians { s.push_str(&format!("\t{}", fmt(*m))); }
                 s.push('\n');
             }
-            ui.output_mut(|o| o.copied_text = s);
+            ui.ctx().copy_text(s);
             self.status = "Copied population stats to clipboard (TSV).".into();
         }
         ui.separator();

@@ -154,11 +154,11 @@ pub(super) fn setup_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
         "Inter".to_owned(),
-        FontData::from_static(include_bytes!("../../assets/fonts/Inter-Regular.ttf")),
+        std::sync::Arc::new(FontData::from_static(include_bytes!("../../assets/fonts/Inter-Regular.ttf"))),
     );
     fonts.font_data.insert(
         "Inter-SemiBold".to_owned(),
-        FontData::from_static(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf")),
+        std::sync::Arc::new(FontData::from_static(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"))),
     );
     // Inter as the primary proportional face; keep egui's bundled font as a fallback
     // for any glyph Inter lacks.
@@ -191,11 +191,11 @@ pub(super) fn setup_fonts(ctx: &egui::Context) {
 /// (Spacing/text persist across the per-frame `set_visuals` calls.)
 pub(super) fn setup_style(ctx: &egui::Context) {
     use egui::{FontFamily::{self, Monospace, Proportional}, FontId, TextStyle};
-    let mut style = (*ctx.style()).clone();
+    let mut style = (*ctx.global_style()).clone();
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(8.0, 4.0);
     style.spacing.interact_size.y = 24.0;
-    style.spacing.menu_margin = egui::Margin::same(6.0);
+    style.spacing.menu_margin = egui::Margin::same(6); // physical pixels in 0.38
     style.text_styles = [
         (TextStyle::Heading, FontId::new(16.5, FontFamily::Name("heading".into()))),
         (TextStyle::Body, FontId::new(14.0, Proportional)),
@@ -203,7 +203,7 @@ pub(super) fn setup_style(ctx: &egui::Context) {
         (TextStyle::Monospace, FontId::new(13.0, Monospace)),
         (TextStyle::Small, FontId::new(11.0, Proportional)),
     ].into();
-    ctx.set_style(style);
+    ctx.set_global_style(style);
 }
 
 /// Dark/light visuals with a teal accent (matching the app icon), cohesive panel
@@ -262,25 +262,25 @@ pub(super) fn themed_visuals(dark: bool) -> egui::Visuals {
         v.widgets.active.bg_stroke = Stroke::new(1.0_f32, accent);
     }
 
-    let r = egui::Rounding::same(6.0);
+    let r = egui::CornerRadius::same(6);
     for w in [
         &mut v.widgets.noninteractive, &mut v.widgets.inactive,
         &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open,
     ] {
-        w.rounding = r;
+        w.corner_radius = r;
     }
-    v.window_rounding = egui::Rounding::same(10.0);
-    v.menu_rounding = egui::Rounding::same(8.0);
+    v.window_corner_radius = egui::CornerRadius::same(10);
+    v.menu_corner_radius = egui::CornerRadius::same(8);
     v.window_shadow = egui::epaint::Shadow {
-        offset: egui::vec2(0.0, 4.0),
-        blur: 18.0,
-        spread: 0.0,
+        offset: [0, 4],   // physical pixels in 0.38
+        blur: 18,
+        spread: 0,
         color: Color32::from_black_alpha(if dark { 96 } else { 38 }),
     };
     v.popup_shadow = egui::epaint::Shadow {
-        offset: egui::vec2(0.0, 3.0),
-        blur: 12.0,
-        spread: 0.0,
+        offset: [0, 3],
+        blur: 12,
+        spread: 0,
         color: Color32::from_black_alpha(if dark { 90 } else { 30 }),
     };
     v

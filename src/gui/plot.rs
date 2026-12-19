@@ -194,7 +194,7 @@ impl FlowCytoApp {
                 }
                 for (k, pts) in buckets.iter().enumerate() {
                     if pts.is_empty() { continue; }
-                    pu.points(Points::new(PlotPoints::new(pts.clone()))
+                    pu.points(Points::new("cell", PlotPoints::new(pts.clone()))
                         .radius(1.2_f32).color(density_color(k, N_BUCKETS, dark, cmap)));
                 }
                 for (gid, name, shape, gxt, gyt) in &gate_draws {
@@ -204,12 +204,12 @@ impl FlowCytoApp {
                         yt.forward(gyt.inverse(p[1])).clamp(gate_clamp.2, gate_clamp.3),
                     ]).collect();
                     if pts.len() >= 2 {
-                        pu.polygon(PlotPolygon::new(PlotPoints::new(pts))
+                        pu.polygon(PlotPolygon::new("cell_fill", PlotPoints::new(pts))
                             .stroke(Stroke::new(1.4_f32, outline)).fill_color(fill));
                         let a = shape.label_anchor();
                         let ax = xt.forward(gxt.inverse(a[0])).clamp(gate_clamp.0, gate_clamp.1);
                         let ay = yt.forward(gyt.inverse(a[1])).clamp(gate_clamp.2, gate_clamp.3);
-                        pu.text(PlotText::new(PlotPoint::new(ax, ay), RichText::new(name).color(outline).size(11.0)));
+                        pu.text(PlotText::new("cell_lbl", PlotPoint::new(ax, ay), RichText::new(name).color(outline).size(11.0)));
                     }
                 }
 
@@ -228,7 +228,7 @@ impl FlowCytoApp {
                         DrawMode::Rect | DrawMode::Ellipse => {
                             if is_active {
                                 if let (Some(s), Some(c)) = (cur_ds, cur_dc) {
-                                    pu.line(Line::new(PlotPoints::new(rubber_band(mode, s, c)))
+                                    pu.line(Line::new("rubber", PlotPoints::new(rubber_band(mode, s, c)))
                                         .color(Color32::from_rgb(240, 190, 40)).width(1.5_f32));
                                 }
                             }
@@ -253,13 +253,13 @@ impl FlowCytoApp {
                             if is_active && !cur_poly.is_empty() {
                                 let mut line = cur_poly.clone();
                                 if let Some(p) = ptr { line.push([p.x, p.y]); }
-                                pu.line(Line::new(PlotPoints::new(line)).color(Color32::from_rgb(240, 190, 40)).width(1.5_f32));
-                                pu.points(Points::new(PlotPoints::new(cur_poly.clone())).radius(3.0_f32).color(Color32::from_rgb(240, 190, 40)));
+                                pu.line(Line::new("cross_v", PlotPoints::new(line)).color(Color32::from_rgb(240, 190, 40)).width(1.5_f32));
+                                pu.points(Points::new("poly_pts", PlotPoints::new(cur_poly.clone())).radius(3.0_f32).color(Color32::from_rgb(240, 190, 40)));
                                 // Highlight the first vertex as a close target (green when the cursor is in range).
                                 if cur_poly.len() >= 3 {
                                     let hot = ptr.map(near_first).unwrap_or(false);
                                     let col = if hot { Color32::from_rgb(80, 220, 120) } else { Color32::from_rgb(240, 190, 40) };
-                                    pu.points(Points::new(PlotPoints::new(vec![cur_poly[0]])).radius(if hot {7.0_f32} else {5.0_f32}).color(col));
+                                    pu.points(Points::new("poly_close", PlotPoints::new(vec![cur_poly[0]])).radius(if hot {7.0_f32} else {5.0_f32}).color(col));
                                 }
                             }
                             // Place a vertex on click OR release (forgiving if the mouse moves while clicking).
@@ -274,8 +274,8 @@ impl FlowCytoApp {
                         DrawMode::Quadrant => {
                             if let Some(p) = ptr {
                                 let (x0, x1, y0, y1) = (bounds.min()[0], bounds.max()[0], bounds.min()[1], bounds.max()[1]);
-                                pu.line(Line::new(PlotPoints::new(vec![[p.x, y0], [p.x, y1]])).color(Color32::from_rgb(240, 190, 40)).width(1.2_f32));
-                                pu.line(Line::new(PlotPoints::new(vec![[x0, p.y], [x1, p.y]])).color(Color32::from_rgb(240, 190, 40)).width(1.2_f32));
+                                pu.line(Line::new("cross_v2", PlotPoints::new(vec![[p.x, y0], [p.x, y1]])).color(Color32::from_rgb(240, 190, 40)).width(1.2_f32));
+                                pu.line(Line::new("cross_h2", PlotPoints::new(vec![[x0, p.y], [x1, p.y]])).color(Color32::from_rgb(240, 190, 40)).width(1.2_f32));
                             }
                             if r_clicked { if let Some(p) = ptr { new_quadrant = Some([p.x, p.y]); } }
                         }
@@ -284,7 +284,7 @@ impl FlowCytoApp {
                                 let handles: Vec<[f64; 2]> = gate_handles(shape).iter()
                                     .map(|p| [xt.forward(gxt.inverse(p[0])).clamp(gate_clamp.0, gate_clamp.1),
                                               yt.forward(gyt.inverse(p[1])).clamp(gate_clamp.2, gate_clamp.3)]).collect();
-                                pu.points(Points::new(PlotPoints::new(handles.clone())).radius(5.0_f32).color(Color32::from_rgb(240, 190, 40)));
+                                pu.points(Points::new("handles", PlotPoints::new(handles.clone())).radius(5.0_f32).color(Color32::from_rgb(240, 190, 40)));
                                 let w = bounds.width().max(1e-9); let h = bounds.height().max(1e-9);
                                 let to_gate = |p: PlotPoint| [gxt.forward(xt.inverse(p.x)), gyt.forward(yt.inverse(p.y))];
                                 if r_started && can_start {
@@ -483,7 +483,7 @@ impl FlowCytoApp {
             // PNG export captures one plot; not meaningful for the grid overview.
             if !self.grid_mode {
                 ui.separator();
-                if ui.button(format!("{} Save plot…", icon::CAMERA)).clicked() { self.request_plot_png(); }
+                if ui.button(format!("{} Save plot…", icon::CAMERA)).clicked() { self.request_plot_png(ui.ctx()); }
             }
         });
 
@@ -504,7 +504,7 @@ impl FlowCytoApp {
                 })
                 .collect();
             if !chips.is_empty() {
-                egui::Frame::group(ui.style()).inner_margin(egui::Margin::symmetric(6.0, 2.0)).show(ui, |ui| {
+                egui::Frame::group(ui.style()).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for (gid, name, color, count) in &chips {
                             let selected = self.selected_gate == Some(*gid);
@@ -577,7 +577,7 @@ impl FlowCytoApp {
                         if t > 0.0 { px[r * n + c] = density_color_t(t, dark, cmap); }
                     }
                 }
-                let img = egui::ColorImage { size: [n, n], pixels: px };
+                let img = egui::ColorImage::new([n, n], px);
                 let tex = ui.ctx().load_texture("density_heat", img, egui::TextureOptions::LINEAR);
                 let [x0, x1, y0, y1] = h.extent;
                 let center = PlotPoint::new((x0 + x1) / 2.0, (y0 + y1) / 2.0);
@@ -720,7 +720,7 @@ impl FlowCytoApp {
             if !back_pts.is_empty() {
                 let c = if dark { Color32::from_rgba_unmultiplied(120, 140, 175, 55) }
                         else { Color32::from_rgba_unmultiplied(90, 110, 150, 55) };
-                pu.points(Points::new(PlotPoints::new(back_pts.clone())).radius(1.1_f32).color(c)
+                pu.points(Points::new("backgate", PlotPoints::new(back_pts.clone())).radius(1.1_f32).color(c)
                     .name("parent (backgate)"));
             }
 
@@ -728,17 +728,17 @@ impl FlowCytoApp {
             if !ref_pts.is_empty() {
                 let grey = if dark { Color32::from_rgba_unmultiplied(170, 170, 170, 70) }
                            else { Color32::from_rgba_unmultiplied(110, 110, 110, 70) };
-                pu.points(Points::new(PlotPoints::new(ref_pts.clone())).radius(1.2_f32).color(grey)
+                pu.points(Points::new("reference", PlotPoints::new(ref_pts.clone())).radius(1.2_f32).color(grey)
                     .name(format!("ref: {}", ref_name)));
             }
 
             // density: filled heatmap, or sampled dots
             if let Some((tex, center, size)) = &heat_image {
-                pu.image(PlotImage::new(tex.id(), *center, *size));
+                pu.image(PlotImage::new("overlay", tex.id(), *center, *size));
             } else {
                 for (k, pts) in buckets.iter().enumerate() {
                     if pts.is_empty() { continue; }
-                    pu.points(Points::new(PlotPoints::new(pts.clone()))
+                    pu.points(Points::new("events", PlotPoints::new(pts.clone()))
                         .radius(1.4_f32).color(density_color(k, N_BUCKETS, dark, cmap)));
                 }
             }
@@ -747,8 +747,8 @@ impl FlowCytoApp {
             if !contours.is_empty() {
                 let cc = if dark { Color32::from_rgba_unmultiplied(235, 235, 235, 130) }
                          else { Color32::from_rgba_unmultiplied(40, 40, 40, 130) };
-                for seg in &contours {
-                    pu.line(Line::new(PlotPoints::new(vec![seg[0], seg[1]])).color(cc).width(0.8_f32));
+                for (ci, seg) in contours.iter().enumerate() {
+                    pu.line(Line::new(format!("contour_{ci}"), PlotPoints::new(vec![seg[0], seg[1]])).color(cc).width(0.8_f32));
                 }
             }
 
@@ -762,12 +762,12 @@ impl FlowCytoApp {
                     ])
                     .collect();
                 if pts.len() >= 2 {
-                    pu.polygon(PlotPolygon::new(PlotPoints::new(pts.clone()))
+                    pu.polygon(PlotPolygon::new(format!("gate_{gid}"), PlotPoints::new(pts.clone()))
                         .stroke(Stroke::new(1.6_f32, outline)).fill_color(fill));
                     let anchor = shape.label_anchor();
                     let ax = xt.forward(gxt.inverse(anchor[0])).clamp(gate_clamp.0, gate_clamp.1);
                     let ay = yt.forward(gyt.inverse(anchor[1])).clamp(gate_clamp.2, gate_clamp.3);
-                    pu.text(PlotText::new(PlotPoint::new(ax, ay), RichText::new(name).color(outline).size(12.0)));
+                    pu.text(PlotText::new(format!("gate_lbl_{gid}"), PlotPoint::new(ax, ay), RichText::new(name).color(outline).size(12.0)));
                 }
             }
 
@@ -786,7 +786,7 @@ impl FlowCytoApp {
                     DrawMode::Rect | DrawMode::Ellipse => {
                         if let (Some(s), Some(c)) = (cur_ds, cur_dc) {
                             let band = rubber_band(mode, s, c);
-                            pu.line(Line::new(PlotPoints::new(band))
+                            pu.line(Line::new("quad_band", PlotPoints::new(band))
                                 .color(Color32::from_rgb(240, 190, 40)).width(1.5_f32));
                         }
                         if r_started { next_ds = ptr.map(|p| [p.x, p.y]); next_dc = next_ds; }
@@ -811,15 +811,15 @@ impl FlowCytoApp {
                         if !cur_poly.is_empty() {
                             let mut line: Vec<[f64; 2]> = cur_poly.clone();
                             if let Some(p) = ptr { line.push([p.x, p.y]); }
-                            pu.line(Line::new(PlotPoints::new(line))
+                            pu.line(Line::new("draw_line", PlotPoints::new(line))
                                 .color(Color32::from_rgb(240, 190, 40)).width(1.5_f32));
-                            pu.points(Points::new(PlotPoints::new(cur_poly.clone()))
+                            pu.points(Points::new("draw_poly", PlotPoints::new(cur_poly.clone()))
                                 .radius(3.0_f32).color(Color32::from_rgb(240, 190, 40)));
                             // Highlight the first vertex as a close target (green when the cursor is in range).
                             if cur_poly.len() >= 3 {
                                 let hot = ptr.map(near_first).unwrap_or(false);
                                 let col = if hot { Color32::from_rgb(80, 220, 120) } else { Color32::from_rgb(240, 190, 40) };
-                                pu.points(Points::new(PlotPoints::new(vec![cur_poly[0]]))
+                                pu.points(Points::new("draw_close", PlotPoints::new(vec![cur_poly[0]]))
                                     .radius(if hot { 7.0_f32 } else { 5.0_f32 }).color(col));
                             }
                         }
@@ -838,7 +838,7 @@ impl FlowCytoApp {
                                 .map(|p| [xt.forward(gxt.inverse(p[0])).clamp(gate_clamp.0, gate_clamp.1),
                                           yt.forward(gyt.inverse(p[1])).clamp(gate_clamp.2, gate_clamp.3)])
                                 .collect();
-                            pu.points(Points::new(PlotPoints::new(handles.clone()))
+                            pu.points(Points::new("draw_handles", PlotPoints::new(handles.clone()))
                                 .radius(5.0_f32).color(Color32::from_rgb(240, 190, 40)));
                             let w = bounds.width().max(1e-9);
                             let h = bounds.height().max(1e-9);
@@ -879,9 +879,9 @@ impl FlowCytoApp {
                         // crosshair preview at cursor; click sets the split point
                         if let Some(p) = ptr {
                             let (x0, x1, y0, y1) = (bounds.min()[0], bounds.max()[0], bounds.min()[1], bounds.max()[1]);
-                            pu.line(Line::new(PlotPoints::new(vec![[p.x, y0], [p.x, y1]]))
+                            pu.line(Line::new("draw_cross_v", PlotPoints::new(vec![[p.x, y0], [p.x, y1]]))
                                 .color(Color32::from_rgb(240, 190, 40)).width(1.2_f32));
-                            pu.line(Line::new(PlotPoints::new(vec![[x0, p.y], [x1, p.y]]))
+                            pu.line(Line::new("draw_cross_h", PlotPoints::new(vec![[x0, p.y], [x1, p.y]]))
                                 .color(Color32::from_rgb(240, 190, 40)).width(1.2_f32));
                         }
                         if r_clicked {
@@ -937,69 +937,64 @@ impl FlowCytoApp {
 
     // ── Plot PNG export ───────────────────────────────────────────────
 
-    /// Request a full-viewport screenshot; the captured frame is cropped to the
-    /// last plot's rect and saved as PNG once it arrives (see `poll_screenshot`).
-    pub(super) fn request_plot_png(&mut self) {
-        if self.last_plot_rect.is_none() {
-            self.status = "Open the Plot or Histogram tab first.".into();
-            return;
-        }
-        self.screenshot_pending = true;
-        self.screenshot_sent = false;
-    }
-
-    /// Drive the async screenshot: dispatch the command once, then catch the
-    /// delivered image on a later frame and save it.
-    pub(super) fn poll_screenshot(&mut self, ctx: &egui::Context) {
-        if !self.screenshot_pending { return; }
-        let shot = ctx.input(|i| i.events.iter().find_map(|e| {
-            if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }
-        }));
-        if let Some(img) = shot {
-            let ppp = ctx.pixels_per_point();
-            self.screenshot_pending = false;
-            self.screenshot_sent = false;
-            self.save_screenshot_png(&img, ppp);
-        } else if !self.screenshot_sent {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
-            self.screenshot_sent = true;
-            ctx.request_repaint();
-        }
-    }
-
-    /// Crop a captured viewport image to the plot rect and write it as a PNG.
-    pub(super) fn save_screenshot_png(&mut self, image: &egui::ColorImage, ppp: f32) {
-        let rect = match self.last_plot_rect { Some(r) => r, None => return };
-        let [iw, ih] = image.size;
-        // Plot rect is in points; the captured image is in physical pixels.
-        let x0 = ((rect.min.x * ppp).floor() as usize).min(iw);
-        let y0 = ((rect.min.y * ppp).floor() as usize).min(ih);
-        let x1 = ((rect.max.x * ppp).ceil() as usize).min(iw);
-        let y1 = ((rect.max.y * ppp).ceil() as usize).min(ih);
-        let (cw, ch) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
-        if cw == 0 || ch == 0 { self.status = "Plot rect empty — nothing to save.".into(); return; }
-
-        let mut buf: Vec<u8> = Vec::with_capacity(cw * ch * 4);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let p = image.pixels[y * iw + x];
-                buf.extend_from_slice(&[p.r(), p.g(), p.b(), p.a()]);
+    /// Ask the viewport for a screenshot; once the captured frame arrives it is
+    /// cropped to the last plot's rect and handed to `poll_screenshot` via
+    /// `screenshot_slot` for the save dialog (see `crop_plot_png`).
+    pub(super) fn request_plot_png(&mut self, ctx: &egui::Context) {
+        let rect = match self.last_plot_rect {
+            Some(r) => r,
+            None => {
+                self.status = "Open the Plot or Histogram tab first.".into();
+                return;
             }
-        }
+        };
+        let ppp = ctx.pixels_per_point();
+        let slot = self.screenshot_slot.clone();
+        // The callback runs on egui's capture thread and must be `Send + 'static`,
+        // so it only touches the pre-computed rect/ppp and the shared slot.
+        ctx.request_screenshot(move |img: Arc<egui::ColorImage>| {
+            let cropped = crop_plot_png(&img, rect, ppp);
+            if let Ok(mut g) = slot.lock() { *g = cropped; }
+        });
+        ctx.request_repaint();
+    }
+
+    /// Pick up the cropped frame (if the capture thread finished) and save it
+    /// as a PNG via the save dialog.
+    pub(super) fn poll_screenshot(&mut self, ctx: &egui::Context) {
+        let Some(img) = self.screenshot_slot.lock().ok().and_then(|mut g| g.take()) else { return; };
+        ctx.request_repaint(); // status may change (dialog cancelled / saved / error)
         let default = self.file_path.as_ref().and_then(|p| p.file_stem())
             .map(|s| format!("{}_plot.png", s.to_string_lossy()))
             .unwrap_or_else(|| "plot.png".into());
         if let Some(path) = rfd::FileDialog::new()
             .add_filter("PNG", &["png"]).set_file_name(default).save_file()
         {
-            let res = image::RgbaImage::from_raw(cw as u32, ch as u32, buf)
-                .ok_or_else(|| "buffer size mismatch".to_string())
-                .and_then(|img| img.save(&path).map_err(|e| e.to_string()));
-            self.status = match res {
-                Ok(_) => format!("Saved plot → {}", path.display()),
-                Err(e) => format!("PNG save error: {}", e),
-            };
+            self.status = img.save(&path)
+                .map(|_| format!("Saved plot → {}", path.display()))
+                .map_err(|e| format!("PNG save error: {}", e))
+                .unwrap_or_else(|e| e);
         }
     }
+}
+
+/// Crop a captured viewport image to the plot rect. The rect is in points;
+/// the captured image is in physical pixels. Returns None if the crop is empty.
+fn crop_plot_png(image: &egui::ColorImage, rect: egui::Rect, ppp: f32) -> Option<image::RgbaImage> {
+    let [iw, ih] = image.resolution();
+    let x0 = ((rect.min.x * ppp).floor() as usize).min(iw);
+    let y0 = ((rect.min.y * ppp).floor() as usize).min(ih);
+    let x1 = ((rect.max.x * ppp).ceil() as usize).min(iw);
+    let y1 = ((rect.max.y * ppp).ceil() as usize).min(ih);
+    let (cw, ch) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
+    if cw == 0 || ch == 0 { return None; }
+    let mut buf: Vec<u8> = Vec::with_capacity(cw * ch * 4);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = image.pixels()[y * iw + x];
+            buf.extend_from_slice(&[p.r(), p.g(), p.b(), p.a()]);
+        }
+    }
+    image::RgbaImage::from_raw(cw as u32, ch as u32, buf)
 }
 

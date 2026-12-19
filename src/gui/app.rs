@@ -936,7 +936,8 @@ impl FlowCytoApp {
 // ── eframe::App ───────────────────────────────────────────────────────────
 
 impl eframe::App for FlowCytoApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone(); // owned handle: frees `ui` for the panel calls below
         ctx.set_visuals(themed_visuals(self.dark_mode));
 
         // macOS Dock icon: assert it over the first few frames. Setting it in the
@@ -963,29 +964,29 @@ impl eframe::App for FlowCytoApp {
             self.rebuild_scatter();
             self.needs_rescatter = false;
         }
-        self.poll_scatter(ctx);
+        self.poll_scatter(&ctx);
 
         if self.draw_mode != DrawMode::Navigate {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
         }
 
         #[cfg(target_os = "macos")]
-        self.handle_menu_events(ctx);
-        self.handle_dropped_files(ctx);
-        self.poll_batch(ctx);
-        self.poll_qc(ctx);
-        self.poll_updates(ctx);
-        self.poll_load(ctx);
-        self.autosave_tick(ctx);
-        self.handle_keys(ctx);
+        self.handle_menu_events(&ctx);
+        self.handle_dropped_files(&ctx);
+        self.poll_batch(&ctx);
+        self.poll_qc(&ctx);
+        self.poll_updates(&ctx);
+        self.poll_load(&ctx);
+        self.autosave_tick(&ctx);
+        self.handle_keys(&ctx);
 
-        self.panel_top(ctx);
-        self.panel_left(ctx);
-        self.panel_status(ctx);
-        self.panel_central(ctx);
+        self.panel_top(ui);
+        self.panel_left(ui);
+        self.panel_status(ui);
+        self.panel_central(ui);
 
-        self.help_window(ctx);
-        self.sync_viewport_title(ctx);
+        self.help_window(&ctx);
+        self.sync_viewport_title(&ctx);
 
         // Blocking-load feedback: a centered modal while the worker parses.
         if self.loading.is_some() {
@@ -994,7 +995,7 @@ impl eframe::App for FlowCytoApp {
                 .collapsible(false)
                 .resizable(false)
                 .movable(false)
-                .show(ctx, |ui| {
+                .show(&ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         let name = self.loading.as_ref().map(|s| s.name.clone()).unwrap_or_default();
@@ -1013,7 +1014,7 @@ impl eframe::App for FlowCytoApp {
                 .collapsible(false)
                 .resizable(false)
                 .movable(false)
-                .show(ctx, |ui| {
+                .show(&ctx, |ui| {
                     ui.label("flowcyto closed without a manual session save.");
                     ui.label("Restore the unsaved workspace, or discard it?");
                     ui.horizontal(|ui| {
@@ -1033,7 +1034,7 @@ impl eframe::App for FlowCytoApp {
             }
         }
 
-        self.poll_screenshot(ctx);
+        self.poll_screenshot(&ctx);
     }
 
     /// eframe calls this on clean exit — stop the autosave heartbeat thread so a

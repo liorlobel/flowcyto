@@ -160,7 +160,7 @@ impl FlowCytoApp {
             ui.horizontal(|ui| {
                 ui.add_space(depth as f32 * 14.0);
                 let sel = self.selected_gate == Some(gid);
-                if ui.add(egui::SelectableLabel::new(sel, RichText::new("■").color(color))).clicked() {
+                if ui.selectable_label(sel, RichText::new("■").color(color)).clicked() {
                     self.selected_gate = if sel { None } else { Some(gid) };
                 }
                 let mut nm = name.clone();

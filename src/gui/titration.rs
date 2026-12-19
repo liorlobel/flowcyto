@@ -154,10 +154,10 @@ impl FlowCytoApp {
             Plot::new("titration_plot").height(240.0).allow_scroll(false)
                 .x_axis_label(xlab).y_axis_label("stain index")
                 .show(ui, |pu| {
-                    pu.line(Line::new(PlotPoints::new(pts.clone())).color(teal).width(1.5_f32));
-                    pu.points(Points::new(PlotPoints::new(pts)).radius(4.0_f32).color(teal));
+                    pu.line(Line::new("fit", PlotPoints::new(pts.clone())).color(teal).width(1.5_f32));
+                    pu.points(Points::new("points", PlotPoints::new(pts)).radius(4.0_f32).color(teal));
                     if let Some(bp) = best.and_then(|bi| xof(rows[bi].conc).map(|x| [x, rows[bi].si])) {
-                        pu.points(Points::new(PlotPoints::new(vec![bp]))
+                        pu.points(Points::new("breakpoint", PlotPoints::new(vec![bp]))
                             .radius(7.0_f32).color(Color32::from_rgb(240, 190, 40)));
                     }
                 });

@@ -55,7 +55,7 @@ impl FlowCytoApp {
                 self.drag_start = None; self.drag_current = None;
             }
             ui.separator();
-            if ui.button(format!("{} Save plot…", icon::CAMERA)).clicked() { self.request_plot_png(); }
+            if ui.button(format!("{} Save plot…", icon::CAMERA)).clicked() { self.request_plot_png(ui.ctx()); }
         });
 
         // overlay mode: populations (1 sample) vs samples (workspace)
@@ -63,8 +63,8 @@ impl FlowCytoApp {
             ui.label("Overlay:");
             if ui.selectable_value(&mut self.hist_mode, HistMode::Populations, "Populations").clicked() { self.hist_cache = None; }
             let samples_enabled = self.samples.len() > 1;
-            if ui.add_enabled(samples_enabled,
-                egui::SelectableLabel::new(self.hist_mode == HistMode::Samples, "Samples")).clicked()
+            if samples_enabled &&
+                ui.selectable_label(self.hist_mode == HistMode::Samples, "Samples").clicked()
             {
                 self.hist_mode = HistMode::Samples; self.hist_cache = None;
             }
@@ -179,12 +179,12 @@ impl FlowCytoApp {
             let (ymin, ymax) = (bounds.min()[1], bounds.max()[1]);
 
             for (name, color, pts) in &series {
-                pu.line(Line::new(PlotPoints::new(pts.clone())).color(*color).width(1.6_f32).name(name.as_str()));
+                pu.line(Line::new(format!("series_{name}"), PlotPoints::new(pts.clone())).color(*color).width(1.6_f32).name(name.as_str()));
             }
             for (name, color, a, b) in &range_gates {
-                pu.line(Line::new(PlotPoints::new(vec![[*a, ymin], [*a, ymax]])).color(*color).width(1.2_f32));
-                pu.line(Line::new(PlotPoints::new(vec![[*b, ymin], [*b, ymax]])).color(*color).width(1.2_f32));
-                pu.text(PlotText::new(PlotPoint::new((a + b) / 2.0, ymax), RichText::new(name).color(*color).size(11.0)));
+                pu.line(Line::new(format!("range_lo_{name}"), PlotPoints::new(vec![[*a, ymin], [*a, ymax]])).color(*color).width(1.2_f32));
+                pu.line(Line::new(format!("range_hi_{name}"), PlotPoints::new(vec![[*b, ymin], [*b, ymax]])).color(*color).width(1.2_f32));
+                pu.text(PlotText::new(format!("range_lbl_{name}"), PlotPoint::new((a + b) / 2.0, ymax), RichText::new(name).color(*color).size(11.0)));
             }
 
             if drawing {
@@ -195,7 +195,7 @@ impl FlowCytoApp {
                 };
                 if let (Some(s), Some(c)) = (cur_ds, cur_dc) {
                     let (lo, hi) = (s[0].min(c[0]), s[0].max(c[0]));
-                    pu.polygon(PlotPolygon::new(PlotPoints::new(vec![[lo, ymin], [hi, ymin], [hi, ymax], [lo, ymax]]))
+                    pu.polygon(PlotPolygon::new("draw_rect", PlotPoints::new(vec![[lo, ymin], [hi, ymin], [hi, ymax], [lo, ymax]]))
                         .stroke(Stroke::new(1.2_f32, Color32::from_rgb(240, 190, 40)))
                         .fill_color(Color32::from_rgba_unmultiplied(240, 190, 40, 30)));
                 }

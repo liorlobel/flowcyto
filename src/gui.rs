@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use egui::{Color32, RichText, Stroke};
 use egui_extras::{Column, TableBuilder};
@@ -361,8 +361,7 @@ pub struct FlowCytoApp {
     colormap: ColorMap,
     cursor_label: Option<String>, // live data-coords readout under the plot cursor
     last_plot_rect: Option<egui::Rect>, // screen rect of the most recent plot (for PNG crop)
-    screenshot_pending: bool,           // a "Save plot PNG" request is awaiting the captured frame
-    screenshot_sent: bool,              // the viewport screenshot command has been dispatched
+    screenshot_slot: Arc<Mutex<Option<image::RgbaImage>>>, // cropped frame handed over by egui's capture thread
     #[cfg(target_os = "macos")]
     dock_icon_ticks: u8,                // frames over which to (re)assert the Dock icon
 
@@ -467,8 +466,7 @@ impl Default for FlowCytoApp {
             colormap: ColorMap::Viridis,
             cursor_label: None,
             last_plot_rect: None,
-            screenshot_pending: false,
-            screenshot_sent: false,
+            screenshot_slot: Arc::new(Mutex::new(None)),
             #[cfg(target_os = "macos")]
             dock_icon_ticks: 0,
             spill_override: None,
