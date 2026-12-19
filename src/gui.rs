@@ -289,6 +289,24 @@ struct Session {
     spill_override: Option<SpillOverride>,
 }
 
+/// What a background sample-load worker produces: the parsed file plus its
+/// compensated event buffer, computed off the UI thread so large files don't
+/// freeze the window.
+struct LoadedSample {
+    fcs: FcsFile,
+    compensated: Vec<f64>,
+    do_compensate: bool,
+}
+
+/// An in-flight background load: channel receiver + which sample/mode to apply
+/// when the worker finishes.
+struct LoadState {
+    rx: std::sync::mpsc::Receiver<Result<LoadedSample, String>>,
+    name: String,
+    index: usize,
+    fresh: bool,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum HistNorm { Modal, Count }
 
@@ -472,6 +490,9 @@ pub struct FlowCytoApp {
 
     active_tab: ActiveTab,
     status: String,
+    show_help: bool,              // keyboard-shortcuts overlay (F1 / ?)
+    viewport_title: String,       // last title sent to the OS (only re-sent on change)
+    loading: Option<LoadState>,   // background sample load in flight (parse + compensate)
 
     needs_reprocess: bool,
     needs_rescatter: bool,
@@ -540,6 +561,9 @@ impl Default for FlowCytoApp {
             hist_cache: None,
             active_tab: ActiveTab::Plot,
             status: "Open an FCS file to begin.".into(),
+            show_help: false,
+            viewport_title: "flowcyto".into(),
+            loading: None,
             needs_reprocess: false, needs_rescatter: false, needs_regate: false,
             #[cfg(target_os = "macos")]
             menu: None,
@@ -552,7 +576,7 @@ impl Default for FlowCytoApp {
 impl FlowCytoApp {
     /// Convenience for launching with one file (CLI initial file).
     pub fn load_file(&mut self, path: &Path) {
-        self.add_files(vec![path.to_path_buf()]);
+        self.open_files(vec![path.to_path_buf()]);
     }
 
     /// Add files to the workspace. If the workspace was empty, the first becomes
@@ -572,6 +596,115 @@ impl FlowCytoApp {
         } else {
             self.status = format!("{} samples in workspace", self.samples.len());
         }
+    }
+
+    /// User-facing open: append the files, then load the first one in the
+    /// BACKGROUND when the workspace was empty — parsing + compensating a large
+    /// FCS synchronously would freeze the window. (`apply_session` still uses
+    /// the synchronous [`add_files`] because it drives app state right after.)
+    pub fn open_files(&mut self, paths: Vec<PathBuf>) {
+        self.push_recent(&paths);
+        let was_empty = self.samples.is_empty();
+        for p in paths {
+            let name = p.file_stem().map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "sample".into());
+            let n_events = FcsFile::peek_events(&p).ok();
+            self.samples.push(SampleRef { path: p, name, n_events, group: String::new() });
+        }
+        self.batch = None;
+        if was_empty && !self.samples.is_empty() {
+            self.start_load(0, true);
+        } else {
+            self.status = format!("{} samples in workspace", self.samples.len());
+        }
+    }
+
+    /// Kick off a background parse + compensate for sample `index`; results are
+    /// applied by [`poll_load`] → [`finish_load`]. A second call replaces any
+    /// in-flight load (its result is simply dropped).
+    fn start_load(&mut self, index: usize, fresh: bool) {
+        if index >= self.samples.len() { return; }
+        let path = self.samples[index].path.clone();
+        let name = self.samples[index].name.clone();
+        let do_comp0 = self.do_compensate;
+        let ov = self.spill_override.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("fcs-load".into()).spawn(move || {
+            let res = (|| -> Result<LoadedSample, String> {
+                let fcs = FcsFile::open(&path).map_err(|e| e.to_string())?;
+                // Fresh workspace: compensation follows the file's own spillover
+                // matrix. Otherwise mirror exactly what reprocess() would use now.
+                let do_comp = if fresh { fcs.spillover_keyword().is_some() } else { do_comp0 };
+                let ov_ref = if fresh { None } else { ov.as_ref() };
+                let compensated = compensate_for(&fcs, do_comp, ov_ref)?;
+                Ok(LoadedSample { fcs, compensated, do_compensate: do_comp })
+            })();
+            let _ = tx.send(res);
+        });
+        if spawned.is_err() {
+            self.status = format!("{} Could not start the sample loader", icon::WARNING);
+            return;
+        }
+        self.status = format!("Loading {}…", name);
+        self.loading = Some(LoadState { rx, name, index, fresh });
+    }
+
+    /// Drain the load worker's result; keep ticking while it runs.
+    fn poll_load(&mut self, ctx: &egui::Context) {
+        let Some(st) = self.loading.take() else { return };
+        match st.rx.try_recv() {
+            Ok(Ok(ls)) => self.finish_load(ls, st),
+            Ok(Err(e)) => { self.status = format!("Error: {}", e); }
+            Err(TryRecvError::Empty) => { self.loading = Some(st); ctx.request_repaint(); }
+            Err(TryRecvError::Disconnected) => {
+                self.status = format!("{} Sample loader stopped unexpectedly", icon::WARNING);
+            }
+        }
+    }
+
+    /// Apply a finished background load — the same state changes the synchronous
+    /// `activate_sample` makes, minus the parse/compensate (already done).
+    fn finish_load(&mut self, ls: LoadedSample, st: LoadState) {
+        if st.index >= self.samples.len() { return; }
+        let i = st.index;
+        let path = self.samples[i].path.clone();
+
+        if st.fresh {
+            self.do_compensate = ls.do_compensate;
+            self.channel_tf = default_transforms(&ls.fcs);
+            self.x_ch = 0;
+            self.y_ch = 3.min(ls.fcs.n_params().saturating_sub(1));
+            self.gates.clear();
+            self.gate_counts.clear();
+            self.next_gate_id = 1;
+            self.new_gate_parent = None;
+            self.active_pop = None;
+            self.selected_gate = None;
+            self.spill_override = None;
+        } else {
+            // Carry transforms across by channel NAME (panels may differ in order).
+            self.channel_tf = rekey_transforms(self.fcs.as_ref(), &self.channel_tf, &ls.fcs);
+            self.x_ch = self.x_ch.min(ls.fcs.n_params().saturating_sub(1));
+            self.y_ch = self.y_ch.min(ls.fcs.n_params().saturating_sub(1));
+            // Warn if gates reference channels this sample lacks.
+            let missing = missing_gate_channels(&self.gates, &ls.fcs);
+            if !missing.is_empty() {
+                self.status = format!("{} {} missing channel(s): {} — gates may not apply",
+                    icon::WARNING, self.samples[i].name, missing.join(", "));
+            } else {
+                self.status = format!("Active: {} ({} events)", self.samples[i].name, ls.fcs.n_events);
+            }
+        }
+
+        self.x_manual = false;
+        self.y_manual = false;
+        self.scatter = None;
+        self.file_path = Some(path);
+        self.fcs = Some(ls.fcs);
+        self.compensated = ls.compensated;
+        self.active_sample = i;
+        self.needs_rescatter = true;
+        self.needs_regate = true;
     }
 
     /// Record opened files at the front of the recent list (deduped, capped) and
@@ -1409,12 +1542,32 @@ impl eframe::App for FlowCytoApp {
         self.poll_batch(ctx);
         self.poll_qc(ctx);
         self.poll_updates(ctx);
+        self.poll_load(ctx);
         self.handle_keys(ctx);
 
         self.panel_top(ctx);
         self.panel_left(ctx);
         self.panel_status(ctx);
         self.panel_central(ctx);
+
+        self.help_window(ctx);
+        self.sync_viewport_title(ctx);
+
+        // Blocking-load feedback: a centered modal while the worker parses.
+        if self.loading.is_some() {
+            egui::Window::new("Loading")
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .collapsible(false)
+                .resizable(false)
+                .movable(false)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        let name = self.loading.as_ref().map(|s| s.name.clone()).unwrap_or_default();
+                        ui.label(format!("Loading {}…", name));
+                    });
+                });
+        }
 
         self.poll_screenshot(ctx);
     }
@@ -1439,7 +1592,7 @@ impl FlowCytoApp {
                 .filter(|p| p.extension().map(|e| e.eq_ignore_ascii_case("fcs")).unwrap_or(false))
                 .collect()
         });
-        if !dropped.is_empty() { self.add_files(dropped); }
+        if !dropped.is_empty() { self.open_files(dropped); }
     }
 
     /// Keyboard shortcuts. Skipped while a text field has focus so typing names
@@ -1448,9 +1601,9 @@ impl FlowCytoApp {
         if ctx.wants_keyboard_input() { return; }
         use egui::Key;
         struct Keys {
-            undo: bool, redo: bool, save: bool, esc: bool,
+            undo: bool, redo: bool, save: bool, esc: bool, help: bool,
             rect: bool, ellipse: bool, poly: bool, quad: bool, edit: bool, nav: bool,
-            tabs: [bool; 6],
+            tabs: [bool; 7],
         }
         let k = ctx.input(|i| {
             let cmd = i.modifiers.command;
@@ -1460,6 +1613,7 @@ impl FlowCytoApp {
                 redo: cmd && i.modifiers.shift && i.key_pressed(Key::Z),
                 save: cmd && i.key_pressed(Key::S),
                 esc: i.key_pressed(Key::Escape),
+                help: i.key_pressed(Key::F1) || (i.modifiers.shift && i.key_pressed(Key::Slash)),
                 rect: plain && i.key_pressed(Key::R),
                 ellipse: plain && i.key_pressed(Key::E),
                 poly: plain && i.key_pressed(Key::P),
@@ -1470,6 +1624,7 @@ impl FlowCytoApp {
                     plain && i.key_pressed(Key::Num1), plain && i.key_pressed(Key::Num2),
                     plain && i.key_pressed(Key::Num3), plain && i.key_pressed(Key::Num4),
                     plain && i.key_pressed(Key::Num5), plain && i.key_pressed(Key::Num6),
+                    plain && i.key_pressed(Key::Num7),
                 ],
             }
         });
@@ -1477,6 +1632,7 @@ impl FlowCytoApp {
         if k.save { self.save_gates(); }
         if k.undo { self.undo(); }
         if k.redo { self.redo(); }
+        if k.help { self.show_help = !self.show_help; }
 
         let set_mode = |app: &mut Self, m: DrawMode| {
             app.draw_mode = if app.draw_mode == m { DrawMode::Navigate } else { m };
@@ -1487,6 +1643,7 @@ impl FlowCytoApp {
         if k.poly { set_mode(self, DrawMode::Polygon); }
         if k.quad { set_mode(self, DrawMode::Quadrant); }
         if k.edit { set_mode(self, DrawMode::Edit); }
+        if k.esc && self.show_help { self.show_help = false; } // Esc closes the overlay first
         if k.nav || k.esc {
             self.draw_mode = DrawMode::Navigate;
             self.drag_start = None; self.drag_current = None; self.poly_vertices.clear();
@@ -1530,7 +1687,7 @@ impl FlowCytoApp {
         for a in acts {
             match a {
                 A::Open => if let Some(paths) = rfd::FileDialog::new()
-                    .add_filter("FCS files", &["fcs", "FCS"]).pick_files() { self.add_files(paths); },
+                    .add_filter("FCS files", &["fcs", "FCS"]).pick_files() { self.open_files(paths); },
                 A::SaveGates => self.save_gates(),
                 A::SaveSession => self.save_session(),
                 A::LoadSession => self.load_session(),
@@ -1554,7 +1711,7 @@ impl FlowCytoApp {
                     if let Some(paths) = rfd::FileDialog::new()
                         .add_filter("FCS files", &["fcs", "FCS"]).pick_files()
                     {
-                        self.add_files(paths);
+                        self.open_files(paths);
                     }
                 }
                 // Recent files
@@ -1576,7 +1733,7 @@ impl FlowCytoApp {
                         }
                     });
                     if clear { self.recent_files.clear(); self.save_recent(); }
-                    if let Some(p) = pick { self.add_files(vec![p]); }
+                    if let Some(p) = pick { self.open_files(vec![p]); }
                 }
                 if ui.button(format!("{} Save session", icon::FLOPPY_DISK)).on_hover_text("Save workspace + gates + transforms + compensation").clicked() {
                     self.save_session();
@@ -1606,9 +1763,73 @@ impl FlowCytoApp {
                 // Right-aligned: manual update check (the app's only network call).
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.ui_update_check(ui);
+                    if ui.button(icon::QUESTION).on_hover_text("Keyboard shortcuts (F1 or ?)").clicked() {
+                        self.show_help = true;
+                    }
                 });
             });
         });
+    }
+
+    /// Keep the OS window/taskbar title in sync with the active sample, so it's
+    /// obvious which tube a window is showing (and alt-tab / taskbar grouping work).
+    /// Only sends the command when the title actually changed.
+    fn sync_viewport_title(&mut self, ctx: &egui::Context) {
+        let title = match &self.fcs {
+            None => "flowcyto".to_string(),
+            Some(_) => {
+                let name = self.samples.get(self.active_sample)
+                    .map(|s| s.name.clone())
+                    .or_else(|| self.file_path.as_ref()
+                        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string())))
+                    .unwrap_or_else(|| "sample".into());
+                format!("flowcyto — {}", name)
+            }
+        };
+        if title != self.viewport_title {
+            self.viewport_title = title.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
+    }
+
+    /// Keyboard-shortcuts overlay — opened with F1 or `?`, or the toolbar "?" button.
+    /// The modifier prefix is platform-aware (⌘ on macOS, Ctrl elsewhere) so the
+    /// listing matches what the keys actually do on each OS.
+    fn help_window(&mut self, ctx: &egui::Context) {
+        let cmd = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+        egui::Window::new(format!("{} Keyboard shortcuts", icon::KEYBOARD))
+            .open(&mut self.show_help)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                egui::Grid::new("shortcut_grid")
+                    .spacing([28.0, 5.0])
+                    .show(ui, |ui| {
+                        let row = |ui: &mut egui::Ui, keys: &str, desc: &str| {
+                            ui.monospace(keys);
+                            ui.label(desc);
+                            ui.end_row();
+                        };
+                        ui.heading("Gating");
+                        ui.end_row();
+                        row(ui, "R / E / P", "Draw rectangle / ellipse / polygon");
+                        row(ui, "Q", "Quadrant gate");
+                        row(ui, "G", "Edit mode (move, rotate, resize)");
+                        row(ui, "V / Esc", "Navigate (cancel drawing / close this help)");
+                        row(ui, "double-click", "Drill into a gate's population");
+                        ui.heading("Tabs");
+                        ui.end_row();
+                        row(ui, "1 … 7", "Plot · Histogram · Stats · Batch · Spillover · QC · Titration");
+                        ui.heading("General");
+                        ui.end_row();
+                        row(ui, &format!("{cmd}Z / {cmd}⇧Z"), "Undo / redo");
+                        row(ui, &format!("{cmd}S"), "Save gates");
+                        row(ui, "Ctrl+scroll, Ctrl +/−", "UI zoom");
+                        row(ui, "drag & drop", "Open .fcs files onto the window");
+                        row(ui, "F1 or ?", "Toggle this help");
+                    });
+            });
     }
 
     /// Toolbar "Check for Updates" control. Rendered inside a right-to-left layout, so
@@ -1881,9 +2102,14 @@ impl FlowCytoApp {
                 .on_hover_text("Split the current X channel at its density valley (a suggestion to review)")
                 .clicked() { self.auto_threshold(); }
         });
-        ui.label(RichText::new("keys: R/E/P/Q draw · G edit · V/Esc nav · ⌘Z undo")
-            .small().color(Color32::GRAY))
-            .on_hover_text("1–5 switch tabs · ⌘S save gates · ⌘⇧Z redo");
+        let mod_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+        if ui.small_button(format!(
+                "{} keys: R/E/P/Q draw · G edit · V/Esc nav · {}Z undo · 1–7 tabs · F1 all shortcuts",
+                icon::KEYBOARD, mod_key))
+            .on_hover_text("Click (or press F1) to see every keyboard shortcut").clicked()
+        {
+            self.show_help = true;
+        }
         if self.draw_mode != DrawMode::Navigate {
             ui.horizontal(|ui| {
                 let hint = match self.draw_mode {
@@ -2407,6 +2633,11 @@ impl FlowCytoApp {
                         ui.label(RichText::new(format!("⌖ {}", c)).small().monospace()
                             .color(Color32::from_rgb(120, 160, 210)));
                     }
+                    if !self.gates.is_empty() {
+                        ui.separator();
+                        ui.label(RichText::new(format!("{} gates", self.gates.len()))
+                            .small().color(Color32::GRAY));
+                    }
                 });
             });
         });
@@ -2851,7 +3082,7 @@ impl FlowCytoApp {
                 if let Some(paths) = rfd::FileDialog::new()
                     .add_filter("FCS files", &["fcs", "FCS"]).pick_files()
                 {
-                    self.add_files(paths);
+                    self.open_files(paths);
                 }
             }
             ui.add_space(6.0);
@@ -2910,6 +3141,37 @@ impl FlowCytoApp {
         });
 
         if self.grid_mode { self.grid_view(ui); return; }
+
+        // Gate legend chips: every visible gate, colored, with its population size.
+        // Click a chip to select the gate (numeric inspector). Labels live here
+        // because egui_plot has no text backgrounds.
+        if !self.gates.is_empty() {
+            let order = crate::gating::gate_tree_order(&self.gates);
+            let chips: Vec<(u32, String, Color32, String)> = order.iter()
+                .filter(|(gid, _)| !self.scatter_hidden.contains(gid))
+                .filter_map(|(gid, _)| {
+                    let g = self.gates.iter().find(|g| g.id == *gid)?;
+                    let (color, _) = gate_color(*gid);
+                    let n = self.gate_counts.get(gid).map(|(n_in, _)| *n_in).unwrap_or(0);
+                    Some((*gid, g.name.clone(), color, n.to_string()))
+                })
+                .collect();
+            if !chips.is_empty() {
+                egui::Frame::group(ui.style()).inner_margin(egui::Margin::symmetric(6.0, 2.0)).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (gid, name, color, count) in &chips {
+                            let selected = self.selected_gate == Some(*gid);
+                            let resp = ui.add(egui::Button::new(
+                                RichText::new(format!("■ {} {}", name, count)).color(*color).small(),
+                            ).selected(selected));
+                            if resp.clicked() {
+                                self.selected_gate = if selected { None } else { Some(*gid) };
+                            }
+                        }
+                    });
+                });
+            }
+        }
 
         let n_params = self.fcs.as_ref().map(|f| f.n_params()).unwrap_or(1).max(1);
         let xi = self.x_ch.min(n_params - 1);
@@ -4691,7 +4953,7 @@ impl FlowCytoApp {
         if let Some(i) = switch_to {
             if i != active {
                 if self.ref_sample == Some(i) { self.ref_sample = None; self.ref_scatter = None; }
-                self.activate_sample(i, false);
+                self.start_load(i, false);
             }
         }
         if clear {
