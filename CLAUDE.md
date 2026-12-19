@@ -28,7 +28,8 @@ cd /Users/liorlobel/flowcyto && /opt/homebrew/bin/rustup run stable cargo build 
 | `gating.rs` | `Gate` + `GateShape` (Rect/Ellipse/Polygon/Range/**Boolean**), hierarchical `effective_mask`, `gate_tree_order`, **`compute_own_masks`** (the one place that builds every gate's own mask — geometric gates then Boolean AND/OR/NOT combos in dependency order; all views + CLI go through it) |
 | `popstats.rs` | **pure** per-population stats engine (count/%parent/%total/median-MFI/mean/CV) — also the batch engine |
 | `stats.rs` | per-channel whole-file stats (CLI `stats`) |
-| `gui.rs` | egui GUI (~4.5k LOC) — tabs Plot/Histogram/Stats/Batch/Spillover; native macOS menu bar via `muda` (cfg-gated) |
+| `gui.rs` | egui GUI root (~550 LOC) — `FlowCytoApp` struct, shared types/constants and `run_gui`; the panels live in `gui/` (below) |
+| `gui/` | GUI submodules (~6.1k LOC total), each starting with `use super::*;` so it sees the root's imports/types: `app` (load pipeline, undo, frame loop) · `ui_shell` (top/side panels, keys, help, update check) · `channels` · `gates` · `session` (save/load + crash-recovery autosave) · `plot` (scatter, grid, PNG) · `histogram` · `stats` · `qc_tab` · `batch` · `titration` · `spillover` · `theme` (colormaps, fonts, visuals, icon) · `helpers` / `shape_ops` / `scatter_data` (pure maths) · `menu` (native macOS menu bar via `muda`, cfg-gated). Methods are `pub(super)`; the file is **not** rustfmt-managed |
 | `update.rs` | manual "check for updates" vs the GitHub Releases API (version compare; the app's **only** network call, fired only on explicit user action) |
 | `qc.rs` | **pure** acquisition-QC metrics — flow-rate (clog) stability over the Time channel + margin/saturation events (unit-tested on synthetic known-answer data); %viable comes from the gating engine |
 | `autogate.rs` | **pure** auto-gate *suggestions* — `valley_threshold` (density-valley / openCyto-`mindensity` 1-D split; handles rare-but-separated populations) + `singlet_polygon` (FSC area×height diagonal band, centered on the ratio **mode** so doublets don't bias/leak in); unit-tested |
@@ -51,7 +52,7 @@ R + **flowCore 2.24.0** are installed; flowCore is the oracle. Validate every nu
 
 ## GUI dev workflow (how features were validated)
 - Screenshot: launch GUI in background → `osascript -e 'tell application "System Events" to set frontmost of (first process whose name contains "flowcyto") to true'` → `screencapture -x /tmp/x.png` → Read the PNG.
-- **Temp-screenshot pattern:** temporarily edit the `// TEMP` line in `run_gui` (bottom of gui.rs) to preset state (channels, gates, toggles), screenshot, then **revert** — always `grep -n TEMP src/gui.rs` before declaring done.
+- **Temp-screenshot pattern:** temporarily edit the `// TEMP` line in `run_gui` (bottom of `src/gui.rs`) to preset state (channels, gates, toggles), screenshot, then **revert** — always `grep -rn TEMP src/gui.rs src/gui/` before declaring done.
 - Borrow checker: clone render data OUT before `plot.show(...)` closures; capture egui `Response` booleans as owned values before any `pu.line/points/polygon` call.
 - Caches (`scatter`/`pop_stats`/`hist_cache`/`ref_scatter`/`gate_counts`) invalidate via `None` + `needs_reprocess/regate/rescatter`. There was a frame-ordering class of bug — keep `compensated` consistent with `fcs` before any panel renders.
 
