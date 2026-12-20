@@ -437,22 +437,33 @@ impl FlowCytoApp {
         });
     }
 
-    /// Single / Grid / UMAP layout pickers — shared by the scatter and UMAP
-    /// panels so both offer the same three-way switch. The two backing bools
-    /// are kept mutually exclusive here.
+    /// Single / Grid / UMAP / Zebra layout pickers — shared by the scatter and
+    /// the two embedding panels so they all offer the same four-way switch.
+    /// The backing bools are kept mutually exclusive here.
     pub(super) fn layout_selector(&mut self, ui: &mut egui::Ui) {
         ui.label("Layout:");
-        let single = !self.grid_mode && !self.umap_mode;
+        let single = !self.grid_mode && !self.umap_mode && !self.zebra_mode;
         if ui.selectable_label(single, "Single").clicked() {
-            self.grid_mode = false; self.umap_mode = false;
+            self.grid_mode = false; self.umap_mode = false; self.zebra_mode = false;
         }
         if ui.selectable_label(self.grid_mode, "Grid").clicked() {
-            self.grid_mode = true; self.umap_mode = false;
+            self.grid_mode = true; self.umap_mode = false; self.zebra_mode = false;
         }
         if ui.selectable_label(self.umap_mode, "UMAP").clicked() {
-            self.grid_mode = false; self.umap_mode = true;
+            self.grid_mode = false; self.umap_mode = true; self.zebra_mode = false;
             // gating gestures are meaningless in embedding space — drop any armed mode
             self.draw_mode = DrawMode::Navigate;
+        }
+        if ui.selectable_label(self.zebra_mode, "Zebra").clicked() {
+            self.grid_mode = false; self.umap_mode = false; self.zebra_mode = true;
+            // same reasoning as UMAP: no gate drawing in this view
+            self.draw_mode = DrawMode::Navigate;
+            // first entry: prefill the first few channels so something draws
+            if self.zebra_markers.is_empty() {
+                if let Some(npar) = self.fcs.as_ref().map(|f| f.n_params()) {
+                    self.zebra_markers = (0..npar.min(6)).collect();
+                }
+            }
         }
     }
 
@@ -463,11 +474,14 @@ impl FlowCytoApp {
         }
         // UMAP layout: the embedding panel owns the whole tab from here on.
         if self.umap_mode { self.umap_view(ui); return; }
+        // Zebra layout: the sorted-band panel owns the whole tab.
+        if self.zebra_mode { self.zebra_view(ui); return; }
 
         // plot controls
         ui.horizontal(|ui| {
             self.layout_selector(ui);
             if self.umap_mode { return; } // just switched → UMAP panel takes over next frame
+            if self.zebra_mode { return; } // just switched → Zebra panel takes over next frame
             let was_grid = self.grid_mode;
             if self.grid_mode {
                 let (c0, r0) = (self.grid_cols, self.grid_rows);

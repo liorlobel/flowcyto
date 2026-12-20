@@ -400,6 +400,67 @@ impl FlowCytoApp {
         }
     }
 
+    /// Kick off a zebra-plot build on a worker thread: sort all events by the
+    /// chosen channel, stride-sample down to `zebra::MAX_COLS` columns, apply
+    /// the per-channel display transforms. Same job/poll pattern as the scatter
+    /// and UMAP rebuilds; the staleness check in `zebra_view` decides when.
+    pub(super) fn rebuild_zebra(&mut self) {
+        let (n_events, n_params) = match &self.fcs {
+            Some(f) => (f.n_events, f.n_params()),
+            None => return,
+        };
+        if n_events == 0 || n_params == 0 { return; }
+        if self.compensated.len() < n_events * n_params { return; }
+        if self.zebra_markers.is_empty() { return; }
+
+        let sort_col = self.zebra_sort.min(n_params - 1);
+        let markers: Vec<usize> = self.zebra_markers.iter().map(|&m| m.min(n_params - 1)).collect();
+        let marker_tfs: Vec<AxisTransform> = markers.iter().map(|&m| self.cur_tf(m)).collect();
+        let inp = std::sync::Arc::new(ZebraInput {
+            data: self.compensated.clone(),
+            n: n_events,
+            d: n_params,
+            sort_col,
+            sort_tf: self.cur_tf(sort_col),
+            markers,
+            marker_tfs,
+            gen: self.data_gen,
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("zebra".into()).spawn({
+            let inp = inp.clone();
+            let tx = tx.clone();
+            move || { let _ = tx.send(build_zebra_cache(&inp)); }
+        });
+        if spawned.is_err() {
+            // No OS thread available: compute inline (correct, just blocking).
+            self.zebra = Some(build_zebra_cache(&inp));
+        } else {
+            self.zebra_job = Some(ZebraJob { rx });
+        }
+    }
+
+    /// Apply a finished zebra build; keep ticking while the worker runs.
+    pub(super) fn poll_zebra(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.zebra_job.take() else { return };
+        match job.rx.try_recv() {
+            Ok(cache) => {
+                self.status = format!(
+                    "Zebra plot: {} markers × {} columns in {:.1}s",
+                    cache.rows.len(), cache.sort_vals.len(), cache.ms as f64 / 1000.0);
+                self.zebra = Some(cache);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.zebra_job = Some(job);
+                ctx.request_repaint();
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                // build_zebra_cache is total, so this should be unreachable.
+                self.status = format!("{} Zebra build failed", icon::WARNING);
+            }
+        }
+    }
+
     /// Density buckets for an arbitrary channel pair (grid cells). Respects the
     /// active "gate from here" population, same as the main scatter.
     /// Event indices shown in the grid: the active "gate from here" population, or
@@ -1052,6 +1113,7 @@ impl eframe::App for FlowCytoApp {
         }
         self.poll_scatter(&ctx);
         self.poll_umap(&ctx);
+        self.poll_zebra(&ctx);
 
         if self.draw_mode != DrawMode::Navigate {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -1129,6 +1191,50 @@ impl eframe::App for FlowCytoApp {
     /// dies with the process; that's exactly when the autosave file is wanted.)
     fn save(&mut self, _storage: &mut dyn eframe::Storage) {
         self.autosave_running.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Worker-side zebra build (runs off the UI thread): sort all events by the
+/// sort channel, stride-sample the sorted order down to `zebra::MAX_COLS`
+/// columns, apply the display transforms, and compute per-row extents.
+fn build_zebra_cache(inp: &ZebraInput) -> ZebraCache {
+    let t0 = std::time::Instant::now();
+    let (rows, order) = crate::zebra::build(&inp.data, inp.n, inp.d, inp.sort_col, &inp.markers);
+    // stride-sample the SORTED order, so the sampled columns spread evenly
+    // along the sort gradient (file order is acquisition order).
+    let cols = order.len().min(crate::zebra::MAX_COLS);
+    let step = (order.len() / cols).max(1);
+    let samp: Vec<usize> = order.iter().step_by(step).take(cols).copied().collect();
+    let sort_ct = inp.sort_tf.compile();
+    let sort_vals: Vec<f64> = samp.iter()
+        .map(|&c| {
+            let e = order[c];
+            sort_ct.forward(inp.data[e * inp.d + inp.sort_col])
+        })
+        .collect();
+    let out_rows: Vec<Vec<f64>> = inp.marker_tfs.iter()
+        .enumerate()
+        .map(|(m, tf)| {
+            let ct = tf.compile();
+            samp.iter().map(|&c| ct.forward(rows[m][c])).collect()
+        })
+        .collect();
+    let extents = crate::zebra::row_extents(&out_rows);
+    let tf_keys = {
+        let mut k = inp.sort_tf.key();
+        for tf in &inp.marker_tfs { k.push('|'); k.push_str(&tf.key()); }
+        k
+    };
+    ZebraCache {
+        rows: out_rows,
+        extents,
+        sort_vals,
+        markers: inp.markers.clone(),
+        sort_col: inp.sort_col,
+        n_events: inp.n,
+        tf_keys,
+        gen: inp.gen,
+        ms: t0.elapsed().as_millis(),
     }
 }
 

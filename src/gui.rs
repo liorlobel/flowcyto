@@ -48,6 +48,7 @@ mod theme;
 mod titration;
 mod ui_shell;
 mod umap_view;
+mod zebra_view;
 
 #[allow(unused_imports)]
 use app::*;
@@ -85,6 +86,8 @@ use titration::*;
 use ui_shell::*;
 #[allow(unused_imports)]
 use umap_view::*;
+#[allow(unused_imports)]
+use zebra_view::*;
 
 const MAX_SCATTER: usize = 20_000;
 const DENSITY_BINS: usize = 160;
@@ -279,6 +282,39 @@ struct UmapCache {
     ms: u128,
 }
 
+/// Everything a zebra-plot build worker needs — all owned.
+struct ZebraInput {
+    data: Vec<f64>,              // raw compensated events, row-major n×d
+    n: usize,
+    d: usize,
+    sort_col: usize,
+    sort_tf: AxisTransform,
+    markers: Vec<usize>,
+    marker_tfs: Vec<AxisTransform>, // aligned with `markers`
+    gen: u64,
+}
+
+/// In-flight zebra build; the result lands in `self.zebra` via `poll_zebra`.
+struct ZebraJob {
+    rx: Receiver<ZebraCache>,
+}
+
+/// Finished zebra build: display-space rows (one per marker, one per sampled
+/// column), per-row extents for colouring, and the settings they were built
+/// with (staleness check — `tf_keys` follows the M1 discipline: transform
+/// parameter edits must invalidate).
+struct ZebraCache {
+    rows: Vec<Vec<f64>>,
+    extents: Vec<(f64, f64)>,
+    sort_vals: Vec<f64>, // display-space sort value per column (info readout)
+    markers: Vec<usize>,
+    sort_col: usize,
+    n_events: usize,
+    tf_keys: String,
+    gen: u64,
+    ms: u128,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum HistNorm { Modal, Count }
 
@@ -430,6 +466,13 @@ pub struct FlowCytoApp {
     umap: Option<UmapCache>,          // latest embedding (staleness-checked via gen + settings)
     umap_job: Option<UmapJob>,        // background UMAP compute in flight
 
+    // Zebra view (Plot tab layout) — events sorted along one axis, markers as bands
+    zebra_mode: bool,                 // show the zebra strip plot instead of a channel scatter
+    zebra_sort: usize,                // parameter index the events are sorted by
+    zebra_markers: Vec<usize>,        // parameter indices drawn as rows
+    zebra: Option<ZebraCache>,        // latest build (staleness-checked via gen + settings + tf keys)
+    zebra_job: Option<ZebraJob>,      // background zebra build in flight
+
     gates: Vec<Gate>,
     undo_stack: Vec<Vec<Gate>>, // gate-tree snapshots for undo (pre-mutation states)
     redo_stack: Vec<Vec<Gate>>,
@@ -527,6 +570,11 @@ impl Default for FlowCytoApp {
             umap_neighbors: 15,
             umap: None,
             umap_job: None,
+            zebra_mode: false,
+            zebra_sort: 0,
+            zebra_markers: Vec::new(),
+            zebra: None,
+            zebra_job: None,
             gates: Vec::new(), undo_stack: Vec::new(), redo_stack: Vec::new(), next_gate_id: 1,
             gate_counts: HashMap::new(), new_gate_parent: None,
             bool_op: BoolOp::And, bool_refs: std::collections::HashSet::new(),

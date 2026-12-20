@@ -27,6 +27,7 @@ mod transform;
 mod umap;
 mod update;
 mod xlsx;
+mod zebra;
 
 use std::path::{Path, PathBuf};
 
