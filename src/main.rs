@@ -24,6 +24,7 @@ mod stats;
 mod test_util;
 mod titration;
 mod transform;
+mod umap;
 mod update;
 mod xlsx;
 

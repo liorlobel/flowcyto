@@ -314,6 +314,92 @@ impl FlowCytoApp {
         }
     }
 
+    /// Kick off a UMAP embedding on a worker thread: evenly-spaced subsample of
+    /// the events, asinh(x/150) compression, all parameters, embedding built by
+    /// `crate::umap::embed`. Same job/poll pattern as the scatter rebuild; the
+    /// staleness check in `umap_view` decides when this is needed.
+    pub(super) fn rebuild_umap(&mut self) {
+        let (n_events, n_params) = match &self.fcs {
+            Some(f) => (f.n_events, f.n_params()),
+            None => return,
+        };
+        if n_events == 0 || n_params == 0 { return; }
+        if self.compensated.len() < n_events * n_params { return; }
+
+        // evenly-spaced subsample (deterministic, covers the whole dynamic range)
+        let n_sample = self.umap_max_points.min(n_events);
+        let step = (n_events / n_sample).max(1);
+        let sample: Vec<usize> = (0..n_events).step_by(step).take(n_sample).collect();
+        let n = sample.len();
+        // gather + compress: asinh(x/150) tames the fluorescence dynamic range
+        // before z-scoring (the flow-cytometry convention, cf. flowCore's cofactor).
+        let mut data = Vec::with_capacity(n * n_params);
+        for &e in &sample {
+            for p in 0..n_params {
+                data.push((self.compensated[e * n_params + p] / 150.0).asinh());
+            }
+        }
+        let params = crate::umap::UmapParams {
+            n_neighbors: self.umap_neighbors,
+            ..Default::default()
+        };
+        let inp = std::sync::Arc::new(UmapInput {
+            data, n, d: n_params, params,
+            gen: self.data_gen, max_points: self.umap_max_points, n_events,
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("umap".into()).spawn({
+            let inp = inp.clone();
+            let tx = tx.clone();
+            move || {
+                let t0 = std::time::Instant::now();
+                let points = crate::umap::embed(&inp.data, inp.n, inp.d, &inp.params);
+                let _ = tx.send(UmapCache {
+                    points,
+                    gen: inp.gen,
+                    max_points: inp.max_points,
+                    neighbors: inp.params.n_neighbors,
+                    n_events: inp.n_events,
+                    n_params: inp.d,
+                    ms: t0.elapsed().as_millis(),
+                });
+            }
+        });
+        if spawned.is_err() {
+            // No OS thread available: compute inline (correct, just blocking).
+            let t0 = std::time::Instant::now();
+            let points = crate::umap::embed(&inp.data, inp.n, inp.d, &inp.params);
+            self.umap = Some(UmapCache {
+                points, gen: inp.gen,
+                max_points: inp.max_points, neighbors: inp.params.n_neighbors,
+                n_events: inp.n_events, n_params: inp.d, ms: t0.elapsed().as_millis(),
+            });
+        } else {
+            self.umap_job = Some(UmapJob { rx });
+        }
+    }
+
+    /// Apply a finished UMAP compute; keep ticking while the worker runs.
+    pub(super) fn poll_umap(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.umap_job.take() else { return };
+        match job.rx.try_recv() {
+            Ok(cache) => {
+                self.status = format!("UMAP: {} events embedded in {:.1}s",
+                    fmt_count(cache.points.len()), cache.ms as f64 / 1000.0);
+                self.umap = Some(cache);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.umap_job = Some(job);
+                ctx.request_repaint();
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                // embed() is total (guards yield zeros), so this should be
+                // unreachable — report rather than spin.
+                self.status = format!("{} UMAP compute failed", icon::WARNING);
+            }
+        }
+    }
+
     /// Density buckets for an arbitrary channel pair (grid cells). Respects the
     /// active "gate from here" population, same as the main scatter.
     /// Event indices shown in the grid: the active "gate from here" population, or
@@ -965,6 +1051,7 @@ impl eframe::App for FlowCytoApp {
             self.needs_rescatter = false;
         }
         self.poll_scatter(&ctx);
+        self.poll_umap(&ctx);
 
         if self.draw_mode != DrawMode::Navigate {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);

@@ -47,6 +47,7 @@ mod stats;
 mod theme;
 mod titration;
 mod ui_shell;
+mod umap_view;
 
 #[allow(unused_imports)]
 use app::*;
@@ -82,6 +83,8 @@ use theme::*;
 use titration::*;
 #[allow(unused_imports)]
 use ui_shell::*;
+#[allow(unused_imports)]
+use umap_view::*;
 
 const MAX_SCATTER: usize = 20_000;
 const DENSITY_BINS: usize = 160;
@@ -245,6 +248,37 @@ struct ScatterJob {
     rx: std::sync::mpsc::Receiver<ScatterCache>,
 }
 
+/// Everything a UMAP-compute worker needs — all owned, so the thread never
+/// touches app state. `data` is row-major n×d: compensated events compressed
+/// with asinh(x/150), restricted to the evenly-spaced subsample chosen at
+/// gather time.
+struct UmapInput {
+    data: Vec<f64>,
+    n: usize,
+    d: usize,
+    params: crate::umap::UmapParams,
+    gen: u64,
+    max_points: usize,
+    n_events: usize,
+}
+
+/// In-flight UMAP compute; the result lands in `self.umap` via `poll_umap`.
+struct UmapJob {
+    rx: Receiver<UmapCache>,
+}
+
+/// Finished embedding. `points` are in embedding units (arbitrary scale);
+/// the settings fields feed the staleness check that triggers a rebuild.
+struct UmapCache {
+    points: Vec<[f64; 2]>,
+    gen: u64,
+    max_points: usize,
+    neighbors: usize,
+    n_events: usize,
+    n_params: usize,
+    ms: u128,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum HistNorm { Modal, Count }
 
@@ -389,6 +423,13 @@ pub struct FlowCytoApp {
     active_grid_cell: Option<usize>,    // cell index owning the in-progress draw gesture
     data_gen: u64,                    // bumped whenever compensated data changes
 
+    // UMAP view (Plot tab layout) — 2-D embedding of all channels
+    umap_mode: bool,                  // show the UMAP embedding instead of a channel scatter
+    umap_max_points: usize,           // events fed to the embedding (2k / 5k / 10k)
+    umap_neighbors: usize,            // fuzzy-graph neighbours k
+    umap: Option<UmapCache>,          // latest embedding (staleness-checked via gen + settings)
+    umap_job: Option<UmapJob>,        // background UMAP compute in flight
+
     gates: Vec<Gate>,
     undo_stack: Vec<Vec<Gate>>, // gate-tree snapshots for undo (pre-mutation states)
     redo_stack: Vec<Vec<Gate>>,
@@ -481,6 +522,11 @@ impl Default for FlowCytoApp {
             grid_cache: vec![None, None, None, None],
             active_grid_cell: None,
             data_gen: 0,
+            umap_mode: false,
+            umap_max_points: 5_000,
+            umap_neighbors: 15,
+            umap: None,
+            umap_job: None,
             gates: Vec::new(), undo_stack: Vec::new(), redo_stack: Vec::new(), next_gate_id: 1,
             gate_counts: HashMap::new(), new_gate_parent: None,
             bool_op: BoolOp::And, bool_refs: std::collections::HashSet::new(),

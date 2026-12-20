@@ -437,18 +437,38 @@ impl FlowCytoApp {
         });
     }
 
+    /// Single / Grid / UMAP layout pickers — shared by the scatter and UMAP
+    /// panels so both offer the same three-way switch. The two backing bools
+    /// are kept mutually exclusive here.
+    pub(super) fn layout_selector(&mut self, ui: &mut egui::Ui) {
+        ui.label("Layout:");
+        let single = !self.grid_mode && !self.umap_mode;
+        if ui.selectable_label(single, "Single").clicked() {
+            self.grid_mode = false; self.umap_mode = false;
+        }
+        if ui.selectable_label(self.grid_mode, "Grid").clicked() {
+            self.grid_mode = true; self.umap_mode = false;
+        }
+        if ui.selectable_label(self.umap_mode, "UMAP").clicked() {
+            self.grid_mode = false; self.umap_mode = true;
+            // gating gestures are meaningless in embedding space — drop any armed mode
+            self.draw_mode = DrawMode::Navigate;
+        }
+    }
+
     pub(super) fn scatter_plot(&mut self, ui: &mut egui::Ui) {
         if self.fcs.is_none() {
             self.empty_state(ui);
             return;
         }
+        // UMAP layout: the embedding panel owns the whole tab from here on.
+        if self.umap_mode { self.umap_view(ui); return; }
 
         // plot controls
         ui.horizontal(|ui| {
-            ui.label("Layout:");
+            self.layout_selector(ui);
+            if self.umap_mode { return; } // just switched → UMAP panel takes over next frame
             let was_grid = self.grid_mode;
-            ui.selectable_value(&mut self.grid_mode, false, "Single");
-            ui.selectable_value(&mut self.grid_mode, true, "Grid");
             if self.grid_mode {
                 let (c0, r0) = (self.grid_cols, self.grid_rows);
                 ui.add(egui::DragValue::new(&mut self.grid_cols).range(1..=6).speed(0.05).prefix("cols "));
