@@ -102,7 +102,9 @@ impl FlowCytoApp {
         // Save / load
         ui.horizontal(|ui| {
             if ui.button(format!("{} Save", icon::FLOPPY_DISK)).clicked() { self.save_gates(); }
-            if ui.button(format!("{} Load", icon::FOLDER_OPEN)).clicked() { self.load_gates(); }
+            if ui.button(format!("{} Load", icon::FOLDER_OPEN))
+                .on_hover_text("Load gates from JSON or Gating-ML 2.0 XML").clicked()
+            { self.load_gates(); }
             if ui.button(format!("{} Gating-ML", icon::EXPORT))
                 .on_hover_text("Export gates to Gating-ML 2.0 XML (flowCore/CytoML/FlowKit interop)").clicked()
             { self.export_gatingml(); }
@@ -429,20 +431,54 @@ impl FlowCytoApp {
     }
 
     pub(super) fn load_gates(&mut self) {
-        if let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Gates", &["json"])
+            .add_filter("Gating-ML", &["xml"])
+            .pick_file()
+        else { return; };
+        let is_xml = path.extension().and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("xml"));
+        if is_xml {
+            // Gating-ML import: channels must match the open file's parameters.
+            let channels: Vec<String> = match &self.fcs {
+                Some(f) => f.parameters.iter().map(|p| p.name.clone()).collect(),
+                None => {
+                    self.status = "Open the FCS file first — imported gate channels must match its parameters.".into();
+                    return;
+                }
+            };
             match std::fs::read_to_string(&path).map_err(|e| e.to_string())
-                .and_then(|s| serde_json::from_str::<Vec<Gate>>(&s).map_err(|e| e.to_string()))
+                .and_then(|s| crate::gatingml::from_gating_ml(&s, &channels))
             {
-                Ok(gates) => {
+                Ok((gates, warnings)) => {
                     self.push_undo();
                     self.next_gate_id = gates.iter().map(|g| g.id).max().unwrap_or(0) + 1;
                     self.gates = gates;
                     self.new_gate_parent = None;
                     self.needs_regate = true;
-                    self.status = format!("Loaded {} gates from {}", self.gates.len(), path.display());
+                    let mut s = format!("Imported {} gate(s) from {} (Gating-ML 2.0)", self.gates.len(), path.display());
+                    if self.spill_override.is_some() {
+                        s.push_str(" · note: imported gates apply to the in-app compensated data");
+                    }
+                    if !warnings.is_empty() { s.push_str(&format!(" · ⚠ {}", warnings.join("; "))); }
+                    self.status = s;
                 }
-                Err(e) => self.status = format!("Load error: {}", e),
+                Err(e) => self.status = format!("Gating-ML import error: {}", e),
             }
+            return;
+        }
+        match std::fs::read_to_string(&path).map_err(|e| e.to_string())
+            .and_then(|s| serde_json::from_str::<Vec<Gate>>(&s).map_err(|e| e.to_string()))
+        {
+            Ok(gates) => {
+                self.push_undo();
+                self.next_gate_id = gates.iter().map(|g| g.id).max().unwrap_or(0) + 1;
+                self.gates = gates;
+                self.new_gate_parent = None;
+                self.needs_regate = true;
+                self.status = format!("Loaded {} gates from {}", self.gates.len(), path.display());
+            }
+            Err(e) => self.status = format!("Load error: {}", e),
         }
     }
 }

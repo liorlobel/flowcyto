@@ -32,7 +32,7 @@ pub struct Gate {
     pub quad_group: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "shape", rename_all = "snake_case")]
 pub enum GateShape {
     /// Axis-aligned rectangle in display coordinates.
