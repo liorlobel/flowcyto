@@ -85,10 +85,16 @@ impl FcsFile {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        let file = File::open(path)
+        let data = std::fs::read(path)
             .with_context(|| format!("cannot open {:?}", path))?;
-        let file_len = file.metadata().map(|m| m.len() as usize).unwrap_or(usize::MAX);
-        let mut rdr = BufReader::new(file);
+        Self::parse_bytes(&data)
+    }
+
+    /// Parse an in-memory FCS image — the fuzzing entry point: arbitrary bytes
+    /// must return `Err`, never panic (see `fuzz/fuzz_targets/fcs_parse.rs`).
+    pub fn parse_bytes(data: &[u8]) -> Result<Self> {
+        let file_len = data.len();
+        let mut rdr = Cursor::new(data);
 
         // ── Header (58 bytes) ──────────────────────────────────────────
         let mut header = [0u8; 58];

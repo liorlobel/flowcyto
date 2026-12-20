@@ -10,6 +10,8 @@ mod autogate;
 mod compensation;
 mod fcs;
 mod fcs_write;
+#[cfg(test)]
+mod fuzz;
 mod gating;
 mod gatingml;
 mod gui;

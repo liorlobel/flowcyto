@@ -1,0 +1,26 @@
+[package]
+name = "flowcyto-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# The FCS parser source (src/fcs.rs) is included directly by the targets —
+# the main crate is bin-only, so cargo-fuzz cannot depend on it as a library.
+# fcs.rs is self-contained: std + anyhow + byteorder (versions match the root).
+anyhow = "1"
+byteorder = "1"
+
+# Prevent this from interfering with the root package's builds: the fuzz
+# crate is its own workspace and is never built by root `cargo build/test`.
+[workspace]
+
+[[bin]]
+name = "fcs_parse"
+path = "fuzz_targets/fcs_parse.rs"
+test = false
+doc = false

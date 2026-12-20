@@ -1,4 +1,6 @@
 /target
+/fuzz/target
+/fuzz/artifacts
 .DS_Store
 /dist
 /paper
