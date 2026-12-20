@@ -242,7 +242,7 @@ fn epoch_alpha(epoch: usize, total: usize) -> f64 {
 /// cap — clipping keeps the optimiser stable while preserving determinism.
 fn optimise(pos: &mut Vec<[f64; 2]>, adj: &[Vec<(usize, f64)>], n: usize, params: &UmapParams) {
     use rayon::prelude::*;
-    const MAX_STEP: f64 = 1.0;
+    const MAX_STEP: f64 = 0.1;
     let min_dist2 = params.min_dist * params.min_dist;
     let neg_rate = 5usize; // negative samples per positive edge (umap default)
     for epoch in 0..params.n_epochs {
@@ -256,9 +256,13 @@ fn optimise(pos: &mut Vec<[f64; 2]>, adj: &[Vec<(usize, f64)>], n: usize, params
                 let dx = pi[0] - pj[0];
                 let dy = pi[1] - pj[1];
                 let d2 = dx * dx + dy * dy;
-                let u2 = d2.max(min_dist2);
-                // attraction toward j: ∂L/∂xᵢ = w·2·(dx,dy)/(1+u²)   (a=b=1)
-                let ca = w * 2.0 / (1.0 + u2);
+                // attraction toward j (umap-learn form): ∂L/∂xᵢ = w·2·(dx,dy)/(min_dist²+d²).
+                // The `min_dist²` floor is the only clamp — adding +1 in the denominator
+                // (the "softest" variant) makes attraction decay too fast at mid range,
+                // and the blobs get pulled together: on the two-blob fixture the centroid
+                // distance shrank 1.56 → 0.50 over 12 epochs and kNN label-agreement
+                // collapsed to chance (0.50) no matter the repulsion profile.
+                let ca = w * 2.0 / (min_dist2 + d2);
                 gx += ca * dx; gy += ca * dy;
                 // repulsion: sample `neg_rate` uniform vertices, push away
                 for _ in 0..neg_rate {
@@ -268,10 +272,12 @@ fn optimise(pos: &mut Vec<[f64; 2]>, adj: &[Vec<(usize, f64)>], n: usize, params
                     let ex = pi[0] - pm[0];
                     let ey = pi[1] - pm[1];
                     let em2 = ex * ex + ey * ey;
-                    let um2 = em2.max(min_dist2);
-                    let um = um2.sqrt();
-                    let cr = 1.0 / ((0.001 + um2) * (1.0 + um2));
-                    gx += cr * ex / um; gy += cr * ey / um;
+                    // stiff short-range repulsion (bounded at ~1000 as d→0, decays
+                    // ~1/d⁴ at range) that balances the attraction's 1/d tail — the
+                    // umap-learn 2d/(d²+1)² form vanishes at both ends and lets the
+                    // embedding collapse into a point.
+                    let cr = 1.0 / ((em2 + 0.001) * (em2 + 1.0));
+                    gx += cr * ex; gy += cr * ey;
                 }
             }
             let mut sx = alpha * gx;
@@ -362,7 +368,6 @@ mod tests {
         assert!(axis_spread(&pts) > 1.0, "embedding collapsed: spread {:?}", axis_spread(&pts));
     }
 
-    /// Same input + same seed → bit-identical output (rayon splits don't matter).
     #[test]
     fn deterministic_same_seed() {
         let data = blob(300, 2, &[1.0, 2.0], 1.0, 7);

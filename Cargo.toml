@@ -27,7 +27,7 @@ byteorder = "1"
 nalgebra = { version = "0.33", default-features = false, features = ["std"] }
 csv = "1"
 thiserror = "1"
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 egui = "0.38"
 egui_plot = "0.39"
 egui_extras = "0.38"
