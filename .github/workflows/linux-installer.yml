@@ -27,11 +27,13 @@ jobs:
           components: clippy
 
       - name: Install build dependencies
-        # winit/glow load X11/Wayland/libGL via dlopen, and rfd uses the XDG portal
-        # (no GTK), so the build needs little beyond libxkbcommon's headers.
+        # winit (via egui 0.38) compiles wayland-sys, whose build script needs
+        # wayland-client's pkg-config; X11/libGL are dlopen'd at runtime, and rfd
+        # uses the XDG portal (no GTK), so that + libxkbcommon is all the build
+        # needs.
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev
 
       - name: Clippy (deny warnings)
         run: cargo clippy --release --all-targets -- -D warnings

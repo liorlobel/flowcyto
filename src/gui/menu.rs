@@ -12,22 +12,24 @@ use super::*;
 /// torn down. Actions mirror the in-app toolbar/keyboard so nothing diverges.
 #[cfg(target_os = "macos")]
 pub(super) struct MenuState {
-    _menu: muda::Menu,
-    open: muda::MenuId,
-    save_gates: muda::MenuId,
-    save_session: muda::MenuId,
-    load_session: muda::MenuId,
-    save_plot: muda::MenuId,
-    report: muda::MenuId,
-    check_updates: muda::MenuId,
-    undo: muda::MenuId,
-    redo: muda::MenuId,
-    theme: muda::MenuId,
-    zoom_in: muda::MenuId,
-    zoom_out: muda::MenuId,
-    zoom_reset: muda::MenuId,
-    help: muda::MenuId,
-    tabs: [muda::MenuId; 7], // Plot, Histogram, Stats, Batch, Spillover, QC, Titration
+    _menu: muda::Menu, // kept alive; never read
+    // pub(super): `handle_menu_events` in the sibling `gui::ui_shell` module
+    // dispatches on these ids (private fields would be E0616 across modules).
+    pub(super) open: muda::MenuId,
+    pub(super) save_gates: muda::MenuId,
+    pub(super) save_session: muda::MenuId,
+    pub(super) load_session: muda::MenuId,
+    pub(super) save_plot: muda::MenuId,
+    pub(super) report: muda::MenuId,
+    pub(super) check_updates: muda::MenuId,
+    pub(super) undo: muda::MenuId,
+    pub(super) redo: muda::MenuId,
+    pub(super) theme: muda::MenuId,
+    pub(super) zoom_in: muda::MenuId,
+    pub(super) zoom_out: muda::MenuId,
+    pub(super) zoom_reset: muda::MenuId,
+    pub(super) help: muda::MenuId,
+    pub(super) tabs: [muda::MenuId; 7], // Plot, Histogram, Stats, Batch, Spillover, QC, Titration
 }
 
 #[cfg(target_os = "macos")]
