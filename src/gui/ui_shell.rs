@@ -88,7 +88,7 @@ impl FlowCytoApp {
     /// so the menu never diverges from the in-app controls.
     #[cfg(target_os = "macos")]
     pub(super) fn handle_menu_events(&mut self, ctx: &egui::Context) {
-        enum A { Open, SaveGates, SaveSession, LoadSession, SavePlot, CheckUpdates, Undo, Redo, Theme, Tab(usize), ZoomIn, ZoomOut, ZoomReset }
+        enum A { Open, SaveGates, SaveSession, LoadSession, SavePlot, Report, CheckUpdates, Undo, Redo, Theme, Help, Tab(usize), ZoomIn, ZoomOut, ZoomReset }
         let mut acts: Vec<A> = Vec::new();
         if let Some(st) = &self.menu {
             while let Ok(ev) = muda::MenuEvent::receiver().try_recv() {
@@ -98,10 +98,12 @@ impl FlowCytoApp {
                 else if id == st.save_session { acts.push(A::SaveSession); }
                 else if id == st.load_session { acts.push(A::LoadSession); }
                 else if id == st.save_plot { acts.push(A::SavePlot); }
+                else if id == st.report { acts.push(A::Report); }
                 else if id == st.check_updates { acts.push(A::CheckUpdates); }
                 else if id == st.undo { acts.push(A::Undo); }
                 else if id == st.redo { acts.push(A::Redo); }
                 else if id == st.theme { acts.push(A::Theme); }
+                else if id == st.help { acts.push(A::Help); }
                 else if id == st.zoom_in { acts.push(A::ZoomIn); }
                 else if id == st.zoom_out { acts.push(A::ZoomOut); }
                 else if id == st.zoom_reset { acts.push(A::ZoomReset); }
@@ -119,10 +121,12 @@ impl FlowCytoApp {
                 A::SaveSession => self.save_session(),
                 A::LoadSession => self.load_session(),
                 A::SavePlot => self.request_plot_png(ctx),
+                A::Report => self.export_report(),
                 A::CheckUpdates => self.start_update_check(),
                 A::Undo => self.undo(),
                 A::Redo => self.redo(),
                 A::Theme => { self.dark_mode = !self.dark_mode; self.needs_rescatter = true; }
+                A::Help => self.show_help = true,
                 A::ZoomIn => ctx.set_zoom_factor((ctx.zoom_factor() * 1.1).min(3.0)),
                 A::ZoomOut => ctx.set_zoom_factor((ctx.zoom_factor() / 1.1).max(0.5)),
                 A::ZoomReset => ctx.set_zoom_factor(1.0),

@@ -18,6 +18,7 @@ pub(super) struct MenuState {
     save_session: muda::MenuId,
     load_session: muda::MenuId,
     save_plot: muda::MenuId,
+    report: muda::MenuId,
     check_updates: muda::MenuId,
     undo: muda::MenuId,
     redo: muda::MenuId,
@@ -25,7 +26,8 @@ pub(super) struct MenuState {
     zoom_in: muda::MenuId,
     zoom_out: muda::MenuId,
     zoom_reset: muda::MenuId,
-    tabs: [muda::MenuId; 6], // Plot, Histogram, Stats, Batch, Spillover, QC
+    help: muda::MenuId,
+    tabs: [muda::MenuId; 7], // Plot, Histogram, Stats, Batch, Spillover, QC, Titration
 }
 
 #[cfg(target_os = "macos")]
@@ -55,10 +57,11 @@ pub(super) fn build_menu() -> MenuState {
     let save_session = MenuItem::new("Save Session…", true, acc("CmdOrCtrl+Shift+S"));
     let load_session = MenuItem::new("Load Session…", true, None);
     let save_plot = MenuItem::new("Save Plot as PNG…", true, None);
+    let report = MenuItem::new("Export Report…", true, None);
     let _ = file_m.append_items(&[
         &open, &PredefinedMenuItem::separator(),
         &save_gates, &save_session, &load_session,
-        &PredefinedMenuItem::separator(), &save_plot,
+        &PredefinedMenuItem::separator(), &save_plot, &report,
     ]);
 
     // Edit.
@@ -69,7 +72,7 @@ pub(super) fn build_menu() -> MenuState {
 
     // View (tab switches + theme).
     let view_m = Submenu::new("View", true);
-    let names = ["Plot", "Histogram", "Stats", "Batch", "Spillover", "QC"];
+    let names = ["Plot", "Histogram", "Stats", "Batch", "Spillover", "QC", "Titration"];
     let tab_items: Vec<MenuItem> = names.iter().enumerate()
         .map(|(i, n)| MenuItem::new(*n, true, acc(&format!("CmdOrCtrl+{}", i + 1)))).collect();
     let theme = MenuItem::new("Toggle Light/Dark", true, None);
@@ -83,7 +86,13 @@ pub(super) fn build_menu() -> MenuState {
         &PredefinedMenuItem::separator(), &zoom_in, &zoom_out, &zoom_reset,
     ]);
 
-    let _ = menu.append_items(&[&app_m, &file_m, &edit_m, &view_m]);
+    // Help (no accelerator on the item: F1 / `?` is handled in-app by egui,
+    // and a muda accelerator for the same key would toggle it twice).
+    let help_m = Submenu::new("Help", true);
+    let help = MenuItem::new("Keyboard Shortcuts…", true, None);
+    let _ = help_m.append_items(&[&help]);
+
+    let _ = menu.append_items(&[&app_m, &file_m, &edit_m, &view_m, &help_m]);
     menu.init_for_nsapp();
 
     MenuState {
@@ -92,6 +101,7 @@ pub(super) fn build_menu() -> MenuState {
         save_session: save_session.id().clone(),
         load_session: load_session.id().clone(),
         save_plot: save_plot.id().clone(),
+        report: report.id().clone(),
         check_updates: check_updates.id().clone(),
         undo: undo.id().clone(),
         redo: redo.id().clone(),
@@ -99,6 +109,7 @@ pub(super) fn build_menu() -> MenuState {
         zoom_in: zoom_in.id().clone(),
         zoom_out: zoom_out.id().clone(),
         zoom_reset: zoom_reset.id().clone(),
+        help: help.id().clone(),
         tabs: std::array::from_fn(|i| tab_items[i].id().clone()),
         _menu: menu,
     }
